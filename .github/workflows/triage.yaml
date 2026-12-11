@@ -1,0 +1,211 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+
+# Reusable workflow: first-pass triage of a repository's pull requests and issues.
+# See skills/pulsar-triage/references/design.md.
+#
+# The scripts are checked out from this repository, at the commit of this workflow file, and never from the
+# calling repository. Pull requests are read as text through the API: nothing from a pull request is checked
+# out, built or run. The caller decides when to run (a schedule, not pull request events).
+#
+# The calling job grants the token permissions; this workflow only narrows them. For an apply run it needs
+#   contents: read, issues: write, pull-requests: write, checks: read, statuses: read
+# and a dry run works with all of them at read. Both need actions: read, to fetch the state that the previous run
+# stored as an artifact (what it saw of each item, so that unchanged items are not read or judged again).
+#
+# Example caller: skills/pulsar-triage/references/caller-workflow.yaml
+name: Triage
+
+on:
+  workflow_call:
+    inputs:
+      apply:
+        description: 'Write labels and comments (false: dry run, results in the job summary)'
+        type: boolean
+        default: false
+      pr:
+        description: 'Triage only this pull request number'
+        type: string
+        default: ''
+      issue:
+        description: 'Triage only this issue number'
+        type: string
+        default: ''
+      limit:
+        description: 'At most this many pull requests and this many issues'
+        type: string
+        default: '10'
+      llm:
+        description: 'Use the LLM judge (false: hard signals only)'
+        type: boolean
+        default: true
+      enforce-request-changes:
+        description: 'Let a run submit "request changes" reviews instead of proposing them'
+        type: boolean
+        default: false
+      enforce-close:
+        description: 'Let a run close pull requests instead of proposing it'
+        type: boolean
+        default: false
+      reset-state:
+        description: 'Drop the state of the previous run (what it saw of each item) and start a new one'
+        type: boolean
+        default: false
+    secrets:
+      LLMAO_KEY:
+        description: 'Key for the ASF LLM gateway; without it only the hard signals are used'
+        required: false
+
+permissions:
+  contents: read
+
+# Two jobs with the same steps and different permissions, so that a dry run never holds a token that can write.
+jobs:
+  dry-run:
+    if: ${{ !inputs.apply }}
+    # One triage of this kind at a time per repository, also when several workflows or manual runs call this
+    # one: two applied runs at once would plan from the same state and could post the same comment twice. Dry
+    # runs and applied runs have separate groups (and separate states); a dry run writes nothing. A run that arrives meanwhile
+    # waits; GitHub keeps one waiting run per group and drops an older one that is still waiting.
+    concurrency:
+      group: pulsar-triage-dry-run-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - name: Checkout the triage skill from this workflow's repository
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            skills/pulsar-triage
+
+      - name: Self-test
+        run: python3 skills/pulsar-triage/scripts/test_triage.py
+
+      # A cache, not the truth: a run without it only does more work. Dry runs and applied runs keep separate
+      # states, because a plan that was only shown has not been carried out.
+      - name: Restore the state of the previous run
+        if: ${{ !inputs.reset-state }}
+        continue-on-error: true
+        uses: apache/infrastructure-actions/stash/restore@7f6dd424fcc7248c653d1e45c31b0574e5ae44c3
+        with:
+          key: pulsar-triage-state-dry-run
+          path: triage-state
+
+      - name: Triage (dry run)
+        env:
+          TRIAGE_STATE: triage-state/state.json
+          RESET_STATE: ${{ inputs.reset-state }}
+          GH_TOKEN: ${{ github.token }}
+          LLMAO_KEY: ${{ secrets.LLMAO_KEY }}
+          TRIAGE_REPO: ${{ github.repository }}
+          TRIAGE_ENFORCE_CLOSE: ${{ inputs.enforce-close }}
+          TRIAGE_ENFORCE_REQUEST_CHANGES: ${{ inputs.enforce-request-changes }}
+          APPLY: 'false'
+          ONLY_PR: ${{ inputs.pr }}
+          ONLY_ISSUE: ${{ inputs.issue }}
+          LIMIT: ${{ inputs.limit }}
+          USE_LLM: ${{ inputs.llm }}
+        run: python3 skills/pulsar-triage/scripts/ci_run.py
+
+      - name: Save the state for the next run
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: apache/infrastructure-actions/stash/save@7f6dd424fcc7248c653d1e45c31b0574e5ae44c3
+        with:
+          key: pulsar-triage-state-dry-run
+          path: triage-state/state.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  apply:
+    if: ${{ inputs.apply }}
+    # One triage of this kind at a time per repository, also when several workflows or manual runs call this
+    # one: two applied runs at once would plan from the same state and could post the same comment twice. Dry
+    # runs and applied runs have separate groups (and separate states); a dry run writes nothing. A run that arrives meanwhile
+    # waits; GitHub keeps one waiting run per group and drops an older one that is still waiting.
+    concurrency:
+      group: pulsar-triage-apply-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - name: Checkout the triage skill from this workflow's repository
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            skills/pulsar-triage
+
+      - name: Self-test
+        run: python3 skills/pulsar-triage/scripts/test_triage.py
+
+      # A cache, not the truth: a run without it only does more work. Dry runs and applied runs keep separate
+      # states, because a plan that was only shown has not been carried out.
+      - name: Restore the state of the previous run
+        if: ${{ !inputs.reset-state }}
+        continue-on-error: true
+        uses: apache/infrastructure-actions/stash/restore@7f6dd424fcc7248c653d1e45c31b0574e5ae44c3
+        with:
+          key: pulsar-triage-state-apply
+          path: triage-state
+
+      - name: Triage
+        env:
+          TRIAGE_STATE: triage-state/state.json
+          RESET_STATE: ${{ inputs.reset-state }}
+          GH_TOKEN: ${{ github.token }}
+          LLMAO_KEY: ${{ secrets.LLMAO_KEY }}
+          TRIAGE_REPO: ${{ github.repository }}
+          TRIAGE_ENFORCE_CLOSE: ${{ inputs.enforce-close }}
+          TRIAGE_ENFORCE_REQUEST_CHANGES: ${{ inputs.enforce-request-changes }}
+          APPLY: 'true'
+          ONLY_PR: ${{ inputs.pr }}
+          ONLY_ISSUE: ${{ inputs.issue }}
+          LIMIT: ${{ inputs.limit }}
+          USE_LLM: ${{ inputs.llm }}
+        run: python3 skills/pulsar-triage/scripts/ci_run.py
+
+      - name: Save the state for the next run
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: apache/infrastructure-actions/stash/save@7f6dd424fcc7248c653d1e45c31b0574e5ae44c3
+        with:
+          key: pulsar-triage-state-apply
+          path: triage-state/state.json
+          retention-days: 14
+          if-no-files-found: ignore
