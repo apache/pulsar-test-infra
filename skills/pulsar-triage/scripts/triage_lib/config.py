@@ -80,6 +80,9 @@ DEFAULTS: dict = {
         "issue_author_grace_days": 30,
         # A description without the template's sections is read by the judge when it has at least this much text.
         "description_readable_chars": 200,
+        # The Human oversight checkbox is expected this long after it came into the template: a description can be
+        # made from an older copy of the template (a fork that is behind, a tool's cache).
+        "oversight_checkbox_grace_hours": 24,
         "large_change_lines": 400,
         "large_change_files": 15,
         # Leave fresh items alone for a while (the author may still be editing).
@@ -121,6 +124,12 @@ DEFAULTS: dict = {
     "bot_logins": ["github-actions"],
     # Where the valid title types and components are read from, on the default branch. Empty: the built-in copy.
     "title_rules_file": ".github/workflows/ci-semantic-pull-request.yml",
+    # The pull request template has a "Human oversight" section with a confirmation checkbox, which pull requests
+    # opened since then are asked to tick. Since when is found from the history of this file on the default branch
+    # (empty: the checkbox is not asked for, unless a time is given below).
+    "pr_template_file": ".github/PULL_REQUEST_TEMPLATE.md",
+    # A time (ISO 8601, UTC) to use instead of the one found from the history. Empty: found from the history.
+    "oversight_checkbox_since": "",
     "limits": {"text_chars": 6000, "comment_chars": 1500, "comments": 40, "patch_chars": 12000, "files": 300},
 }
 

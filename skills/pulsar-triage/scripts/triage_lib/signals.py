@@ -194,6 +194,24 @@ def pr_template_check(body) -> dict:
     return out
 
 
+_OVERSIGHT_BOX = re.compile(r"(?im)^\s*[-*]\s*\[([ xX])\]\s*I have reviewed and verified this change\b")
+_AI_BOX = re.compile(r"(?im)^\s*[-*]\s*\[([ xX])\]\s*AI tooling assisted on this change\b")
+
+
+def has_oversight_box(template) -> bool:
+    """Does this text (the pull request template) have the confirmation checkbox?"""
+    return bool(_OVERSIGHT_BOX.search(strip_comments(str(template or ""))))
+
+
+def oversight_box(body) -> dict:
+    """The confirmation checkbox of the template's **Human oversight** section: "ticked", "unticked", or "missing"
+    when the line is not in the description. `ai_disclosed` is information only, never held against the author."""
+    b = strip_comments(str(body or ""))
+    box, ai = _OVERSIGHT_BOX.search(b), _AI_BOX.search(b)
+    return {"state": "missing" if not box else "ticked" if box.group(1) in "xX" else "unticked",
+            "ai_disclosed": bool(ai and ai.group(1) in "xX")}
+
+
 def referenced_issues(body, repo: str = "apache/pulsar") -> list[int]:
     """Issue numbers the PR says it fixes or belongs to."""
     pat = re.compile(

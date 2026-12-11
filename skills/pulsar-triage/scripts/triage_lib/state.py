@@ -85,6 +85,8 @@ class State:
         self.people: dict[str, dict] = {}
         # The text of rule files of the default branch (see collect.repo_file): used only while its hash matches.
         self.files: dict = {}
+        # What was found out about the repository (see collect.oversight_since), with the hash it is true for.
+        self.facts: dict = {}
         self.saved_at: str | None = None
         self.note = "no state file given" if not self.path else None
         if self.path and reset:
@@ -120,6 +122,7 @@ class State:
         self.items = {k: e for k, e in data["items"].items() if self._valid(k, e) and e["recheck_at"] <= latest}
         self.saved_at = data["saved_at"]
         self.files = data.get("files") if isinstance(data.get("files"), dict) else {}
+        self.facts = data.get("facts") if isinstance(data.get("facts"), dict) else {}
         people = data.get("people") if isinstance(data.get("people"), dict) else {}
         self.people = {k: e for k, e in people.items()
                        if isinstance(e, dict) and _stamp(e.get("at")) and e["at"] <= now and "value" in e
@@ -227,7 +230,8 @@ class State:
         keep_after = (now - timedelta(days=PRUNE_DAYS)).strftime(_STAMP)
         items = {k: e for k, e in self.items.items() if e["checked_at"] >= keep_after}
         data = {"version": VERSION, "repo": self.repo, "mode": self.mode, "fingerprint": self.fingerprint,
-                "saved_at": self.saved_at_next, "items": items, "people": self.people, "files": self.files}
+                "saved_at": self.saved_at_next, "items": items, "people": self.people, "files": self.files,
+                "facts": self.facts}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1, sort_keys=True))

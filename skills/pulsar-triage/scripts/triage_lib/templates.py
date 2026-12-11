@@ -101,6 +101,13 @@ def render_request(r: dict) -> str:
                 f"as [AGENTS.md]({LINKS['ai_policy']}) of this project puts it:\n\n{AI_POLICY_QUOTE}\n\n{why}"
                 "Please confirm in a comment, in your own words, that you have reviewed and verified this change "
                 "yourself, and describe how you tested it.")
+    if code == "oversight-box":
+        what = "is not ticked" if r["state"] == "unticked" else "is not in the description"
+        return (f"**Human oversight.** The confirmation in the **Human oversight** section of the "
+                f"[pull request template]({LINKS['pr_template']}) {what}. Please {'tick it' if r['state'] == 'unticked' else 'add that section to the description and tick the confirmation'} "
+                "once you have reviewed and verified the change yourself: \"I have reviewed and verified this change "
+                "myself, I will answer the review feedback personally, and I take responsibility for the change.\" "
+                f"See the [AI contribution policy]({LINKS['ai_policy']}).")
     if code == "fork-ci-missing":
         return (f"**Personal CI link.** The description refers to {r['url']}, which could not be found"
                 f"{' (' + r['detail'] + ')' if r.get('detail') else ''}. Please link the pull request in your fork "

@@ -28,6 +28,7 @@ effect. The verdict can never by itself cause a close, a "request changes" revie
 from __future__ import annotations
 
 import re
+from datetime import timezone
 
 from . import signals as S
 from . import templates as T
@@ -180,6 +181,10 @@ def compute_signals(item: dict, cfg: dict) -> dict:
             has_tests=any("/src/test/" in p or p.startswith("tests/") for p in paths),
             # Evidence only when it is for the commit under review.
             oversight_flag_on=cfg["labels"]["accountability"] in item["labels"],
+            oversight_box=S.oversight_box(item["body"]),
+            # Only pull requests opened since the template has the checkbox are expected to have it.
+            oversight_box_expected=_at_or_after(item.get("created_at"),
+                                                cfg.get("oversight_checkbox_since") or item.get("oversight_since")),
             fork_ci_ok=any(c["exists"] and c.get("conclusion") == "success" and c.get("for_this_head") for c in item["fork_ci"]),
             fork_ci_stale=bool(item["fork_ci"]) and all(c["exists"] and c.get("for_this_head") is False for c in item["fork_ci"]),
             fork_ci_missing=[c for c in item["fork_ci"] if not c["exists"] and c.get("error") == "not found"],
@@ -224,6 +229,17 @@ def rank_only(item: dict) -> bool:
 
 def _contested(sig: dict) -> list[dict]:
     return [o for o in sig.get("ownership", []) if o["kind"] in ("author-has-pr", "author-willing")]
+
+
+def _at_or_after(when, since) -> bool:
+    try:
+        a, b = S.parse_time(when), S.parse_time(since)
+    except ValueError:
+        return False
+    if not a or not b:
+        return False
+    # A time without a zone (a plain date in the configuration) is UTC.
+    return a.replace(tzinfo=a.tzinfo or timezone.utc) >= b.replace(tzinfo=b.tzinfo or timezone.utc)
 
 
 def _privileged(item: dict) -> bool:
@@ -546,6 +562,13 @@ def decide(item: dict, cfg: dict, verdict: dict | None = None, sig: dict | None 
         soft = []
         if v["low_effort"] == "strong":
             soft.append("the description and the replies do not show that a person reviewed the change")
+        # The template's confirmation checkbox, on pull requests opened since the template has it. Not ticked or
+        # taken out: the template was ignored. Alone it is only asked for (step 5); next to other signals it is one
+        # more reason for the reminder. A ticked box takes nothing away: once asked, the author answers in words.
+        box = sig["oversight_box"]["state"] if sig["oversight_box_expected"] and can_block \
+            and not item["author"].get("bypass_user") else "ticked"
+        box_reason = {"missing": "the **Human oversight** confirmation of the pull request template is not in the description",
+                      "unticked": "the **Human oversight** confirmation in the description is not ticked"}.get(box)
         asked = sig["challenge"]
         if asked["count"]:
             # A committer already said it, in their own words: the tool does not repeat it. The flag makes it findable.
@@ -582,7 +605,7 @@ def decide(item: dict, cfg: dict, verdict: dict | None = None, sig: dict | None 
                 notes.append("the author answered the accountability reminder in their own words")
             else:
                 flags.append("accountability")
-                requests.append({"code": "accountability", "reasons": reasons + soft})
+                requests.append({"code": "accountability", "reasons": reasons + soft + ([box_reason] if box_reason else [])})
                 penalties.append((-2, "accountability reminder open"))
         elif soft:
             notes.append("soft accountability signals on a trusted author: " + "; ".join(soft))
@@ -617,6 +640,11 @@ def decide(item: dict, cfg: dict, verdict: dict | None = None, sig: dict | None 
         if found:
             notes.append("the description does not have the template's section for " + ", ".join(found)
                          + ", but says it in its own way (the judge's reading)")
+        # The confirmation checkbox alone: asked for, without the flag. Not next to the reminder, which asks for more.
+        if box_reason and "accountability" not in flags and not asked["count"] and not approved:
+            requests.append({"code": "oversight-box", "state": box})
+        if sig["oversight_box"]["ai_disclosed"]:
+            notes.append("the author says that AI tooling assisted on the change")
         if sig["title_problem"] and review["title_told"]:
             notes.append("a committer already told the author about the title: " + sig["title_problem"])
         elif sig["title_problem"]:

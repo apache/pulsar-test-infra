@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -725,6 +726,79 @@ jobs:
             collect._stored_files.update(saved[1])
             github.graphql, github.rest = saved[2:]
 
+    def test_oversight_checkbox_time_from_template_history(self):
+        from triage_lib import collect, github
+        saved = (dict(collect._cache), dict(collect._stored_files), dict(collect._stored_facts), github.graphql, github.rest)
+        box = "### Human oversight\n\n- [ ] I have reviewed and verified this change myself, I will answer.\n"
+        versions = {"c3": "### Motivation\n" + box + "more\n", "c2": "### Motivation\n" + box, "c1": "### Motivation\n"}
+        calls = []
+
+        def rest(method, path, **kw):
+            calls.append(path.split("apache/pulsar/")[-1])
+            if "/commits?" in path:
+                return [{"sha": s, "commit": {"committer": {"date": f"2026-11-1{n}T08:00:00Z"}}} for n, s in ((3, "c3"), (2, "c2"), (1, "c1"))]
+            return versions[path.split("ref=")[1]] if "ref=" in path else versions["c3"]
+        github.rest, github.graphql = rest, lambda *a, **kw: {"repository": {}}
+        try:
+            # The line came in with c2: its commit time, plus the grace period. Found once per run.
+            collect._cache.clear()
+            collect.import_files({})
+            collect.import_facts({})
+            self.assertEqual(collect.oversight_since("apache/pulsar", CFG), "2026-11-13T08:00:00Z")
+            self.assertEqual(len(calls), 4)  # the template, its commits, c2 and c1
+            self.assertEqual(collect.oversight_since("apache/pulsar", CFG), "2026-11-13T08:00:00Z")
+            self.assertEqual(len(calls), 4)
+            # The next run knows it from the state while the template is the same: only the template is read.
+            facts = collect.export_facts()
+            self.assertEqual(facts["oversight_box"]["since"], "2026-11-12T08:00:00Z")
+            collect._cache.clear()
+            calls.clear()
+            collect.import_facts(json.loads(json.dumps(facts)))
+            self.assertEqual((collect.oversight_since("apache/pulsar", CFG), len(calls)), ("2026-11-13T08:00:00Z", 1))
+            # The template changed in another place: the time is kept, the history is not read again.
+            collect._cache.clear()
+            calls.clear()
+            collect.import_facts({"oversight_box": {"blob": "0" * 40, "since": "2026-11-12T08:00:00Z"}})
+            self.assertEqual((collect.oversight_since("apache/pulsar", CFG), len(calls)), ("2026-11-13T08:00:00Z", 1))
+            self.assertEqual(collect.export_facts()["oversight_box"]["blob"], facts["oversight_box"]["blob"])
+            # An entry that does not look like ours is not used.
+            for bad in ({"oversight_box": {"blob": "zz", "since": "2020-01-01T00:00:00Z"}},
+                        {"oversight_box": {"blob": facts["oversight_box"]["blob"], "since": "2999-01-01T00:00:00Z"}},
+                        {"oversight_box": {"blob": facts["oversight_box"]["blob"], "since": "yesterday"}}, "x"):
+                collect._cache.clear()
+                collect.import_facts(bad)
+                self.assertEqual(collect.oversight_since("apache/pulsar", CFG), "2026-11-13T08:00:00Z")
+            # A template without the line: not asked for. The same when the history cannot be read.
+            collect._cache.clear()
+            collect.import_facts({})
+            versions["c3"] = "### Motivation\n"
+            self.assertEqual(collect.oversight_since("apache/pulsar", CFG), "")
+            collect._cache.clear()
+            collect.import_facts({})
+            versions["c3"] = box
+
+            def failing(method, path, **kw):
+                if "/commits?" in path:
+                    raise github.GitHubError(502, "bad gateway")
+                return rest(method, path, **kw)
+            github.rest = failing
+            self.assertEqual(collect.oversight_since("apache/pulsar", CFG), "")
+        finally:
+            collect._cache.clear()
+            collect._cache.update(saved[0])
+            collect._stored_files.clear()
+            collect._stored_files.update(saved[1])
+            collect._stored_facts.clear()
+            collect._stored_facts.update(saved[2])
+            github.graphql, github.rest = saved[3:]
+        # The plan uses the time found for the item, and a time in the configuration wins over it.
+        box_missing = decide.decide(pr(oversight_since=ago(1)), CFG)
+        self.assertEqual([r["code"] for r in box_missing["requests"]], [])
+        self.assertEqual([r["code"] for r in decide.decide(pr(oversight_since=ago(30)), CFG)["requests"]], ["oversight-box"])
+        cfg = {**copy.deepcopy(CFG), "oversight_checkbox_since": "2020-01-01"}
+        self.assertEqual([r["code"] for r in decide.decide(pr(oversight_since=""), cfg)["requests"]], ["oversight-box"])
+        self.assertEqual(decide.decide(pr(oversight_since="not a time"), CFG)["requests"], [])
+
     def test_apply_is_gated(self):
         from triage_lib import actions, github
         item = pr(linked_issues=[issue_ref(willing_to_submit_pr=True, updated_at="2026-12-10T00:00:00Z")])
@@ -934,6 +1008,44 @@ jobs:
         self.assertEqual(self.plan(pr(additions=900, ci=few, reviews=approval))["requests"], [])
         # ... and an approved PR is not nagged about its description either.
         self.assertEqual(self.plan(pr(body="fixes the bug", reviews=approval))["requests"], [])
+    def test_oversight_checkbox(self):
+        box = "\n### Human oversight\n\n- [{}] I have reviewed and verified this change myself, I will answer the review " \
+              "feedback personally, and I take responsibility for the change.\n- [{}] AI tooling assisted on this change. Tool / model: X\n"
+        self.assertEqual(S.oversight_box(GOOD_BODY), {"state": "missing", "ai_disclosed": False})
+        self.assertEqual(S.oversight_box(GOOD_BODY + box.format(" ", "x")), {"state": "unticked", "ai_disclosed": True})
+        self.assertEqual(S.oversight_box(GOOD_BODY + box.format("X", " ")), {"state": "ticked", "ai_disclosed": False})
+        # Inside an HTML comment it is not said.
+        self.assertEqual(S.oversight_box("<!--" + box.format("x", "x") + "-->")["state"], "missing")
+
+        def plan(item, verdict=None, since=None):
+            return decide.decide(item, {**copy.deepcopy(CFG), "oversight_checkbox_since": since or ago(30)}, verdict)
+        # Off by default, and not for pull requests opened before the template had the checkbox.
+        self.assertEqual(self.plan(pr())["requests"], [])
+        self.assertEqual(plan(pr(), since=ago(1))["requests"], [])
+        # Expected and not there, or not ticked: asked for, without the flag.
+        p = plan(pr())
+        self.assertEqual((p["requests"], p["flags"], p["state"]), ([{"code": "oversight-box", "state": "missing"}], [], "waiting"))
+        self.assertIn("add that section to the description and tick the confirmation", p["comment"])
+        p = plan(pr(body=GOOD_BODY + box.format(" ", " ")))
+        self.assertEqual(p["requests"], [{"code": "oversight-box", "state": "unticked"}])
+        self.assertIn("is not ticked", p["comment"])
+        # Ticked: nothing to ask. The AI disclosure is a note and never a request.
+        p = plan(pr(body=GOOD_BODY + box.format("x", "x")))
+        self.assertEqual((p["requests"], p["state"]), ([], "passed"))
+        self.assertTrue(any("AI tooling assisted" in n for n in p["notes"]))
+        # Next to the account signals it is one more reason of the reminder, not a second request ...
+        spread = author(profile={**author()["profile"], "repos_with_prs": 69})
+        p = plan(pr(author=spread))
+        self.assertEqual([r["code"] for r in p["requests"]], ["accountability"])
+        self.assertIn("is not in the description", p["requests"][0]["reasons"][-1])
+        # ... and a ticked box is not the confirmation in the author's own words.
+        p = plan(pr(author=spread, body=GOOD_BODY + box.format("x", " ")))
+        self.assertEqual(([r["code"] for r in p["requests"]], p["flags"]), (["accountability"], ["accountability"]))
+        # Not asked of committers and bypass users, and not after a committer approved.
+        self.assertEqual(plan(pr(author=author(is_committer=True, permission="write")))["requests"], [])
+        self.assertEqual(plan(pr(author=author(bypass_user=True)))["requests"], [])
+        self.assertEqual(plan(pr(reviews=[comment("dave", "", state="APPROVED", is_committer=True)]))["requests"], [])
+
     def test_committer_pr_is_only_ranked(self):
         committer = author(is_committer=True, permission="write", profile={**author()["profile"], "repos_with_prs": 69})
         p = self.plan(pr(author=committer, title="no prefix", body="no template", labels=[L["priority_low"], L["retriage"]]),

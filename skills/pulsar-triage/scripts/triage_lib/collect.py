@@ -658,10 +658,74 @@ def title_rules(repo: str, cfg: dict) -> dict | None:
     return _cache[key]
 
 
+# Since when the template of the default branch has the Human oversight confirmation. Found from the template's
+# history once and kept in the state between runs, with the template's git blob hash. While the template has the
+# line, the time is not looked up again, whatever else changes in the template. Without the line there is no time.
+_stored_facts: dict = {}
+_TEMPLATE_COMMITS = 20
+
+
+def import_facts(facts) -> None:
+    _stored_facts.clear()
+    f = facts.get("oversight_box") if isinstance(facts, dict) else None
+    # The entry is from an artifact: it is used only when it has the shape this script writes.
+    if isinstance(f, dict) and re.fullmatch(r"[0-9a-f]{40}", str(f.get("blob"))) and isinstance(f.get("since"), str) \
+            and re.fullmatch(r"|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", f["since"]) \
+            and (f["since"] == "" or f["since"] <= datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")):
+        _stored_facts["oversight_box"] = {"blob": f["blob"], "since": f["since"]}
+
+
+def export_facts() -> dict:
+    return dict(_stored_facts)
+
+
+def oversight_since(repo: str, cfg: dict) -> str:
+    """The time from which pull requests are expected to carry the Human oversight confirmation: when the line came
+    into the pull request template of the default branch (the commit time), plus a grace period for descriptions
+    made from an older copy. Empty: the template does not have it, or it could not be found out, so it is not
+    asked for. Never read from a PR's copy of the template."""
+    key = ("oversight-since", repo)
+    if key in _cache:
+        return _cache[key]
+    path = cfg["pr_template_file"]
+    since = ""
+    try:
+        text = repo_file(repo, path)
+        blob, known = _blob_hash(text), _stored_facts.get("oversight_box")
+        if known and known["blob"] == blob:
+            since = known["since"]
+        elif known and known["since"] and S.has_oversight_box(text):
+            # The template changed and still has the line: the time it came in is the same.
+            since = known["since"]
+            _stored_facts["oversight_box"] = {"blob": blob, "since": since}
+        else:
+            if S.has_oversight_box(text):
+                # The commits that changed the template, newest first. The line is there now: go back to the first
+                # of them that does not have it. The one after it brought the line in.
+                commits = gh.rest("GET", f"repos/{repo}/commits?path={path}&per_page={_TEMPLATE_COMMITS}")
+                for n, c in enumerate(commits):
+                    if n and not S.has_oversight_box(gh.rest("GET", f"repos/{repo}/contents/{path}?ref={c['sha']}",
+                                                             accept="application/vnd.github.raw", raw=True)):
+                        break
+                    since = c["commit"]["committer"]["date"]
+            _stored_facts["oversight_box"] = {"blob": blob, "since": since}
+    except (gh.GitHubError, KeyError, TypeError):
+        since = ""
+    t = S.parse_time(since) if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else None
+    since = ""
+    if t:
+        since = (t + timedelta(hours=cfg["thresholds"]["oversight_checkbox_grace_hours"])).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _cache[key] = since
+    return since
+
+
 def collect(repo: str, kind: str, number: int, cfg: dict, author: str | None = None) -> dict:
     if kind != "pr":
         return collect_issue(repo, number, cfg, author)
     item = collect_pr(repo, number, cfg, author)
+    # A time given in the configuration wins; otherwise it is found from the template's history.
+    item["oversight_since"] = "" if cfg.get("oversight_checkbox_since") or not cfg.get("pr_template_file") \
+        else oversight_since(repo, cfg)
     item["title_rules"] = title_rules(repo, cfg) if cfg.get("title_rules_file") else None
     return item
 

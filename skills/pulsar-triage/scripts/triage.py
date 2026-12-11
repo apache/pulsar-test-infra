@@ -212,6 +212,7 @@ def cmd_run(args, cfg):
     state.start()
     collect.import_people(repo, state.known_people(), trust_at=cfg["thresholds"]["trusted_merged_prs"])
     collect.import_files(state.files)
+    collect.import_facts(state.facts)
     if state.saved_at:
         # Before anything else: rows that rest on an issue that changed are dropped now, because this run may not
         # reach their items, and the next run only sees what changes after this one started.
@@ -322,6 +323,7 @@ def cmd_run(args, cfg):
             triaged[t["kind"]] += 1
     state.remember_people(collect.export_people(repo))
     state.files = collect.export_files(repo) or state.files
+    state.facts = collect.export_facts() or state.facts
     state.save()
     unchanged = [r for r in unchanged if (r.get("kind"), r.get("number")) not in seen]  # read after all, as displaced
     summary = _summary(results, args.apply, unchanged, state.note)
