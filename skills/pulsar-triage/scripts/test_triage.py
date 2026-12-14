@@ -24,7 +24,9 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -33,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ci_run  # noqa: E402
-from triage_lib import actions, collect, decide, templates  # noqa: E402
+from triage_lib import actions, agent, collect, decide, templates  # noqa: E402
 from triage_lib import signals as S  # noqa: E402
 from triage_lib.config import load_config  # noqa: E402
 
@@ -1054,6 +1056,21 @@ jobs:
         # Committers and drafts: never.
         for item in (pr(author=author(is_committer=True)), pr(is_draft=True)):
             self.assertEqual(q(item, sig(item)), [])
+
+    def test_judge_gets_the_rules_sections_its_rules_point_to(self):
+        # A rule that reads As in "Question: security" is no help to a judge whose prompt does not hold that
+        # section: the issue judge was sent there and never got it. Every set of questions is tried.
+        heading = re.compile(r"^## (.+)$", re.M)
+        book = heading.findall((agent.SKILL_DIR / "references" / "rules.md").read_text())
+        sets = [("issue", ["issue"])] + [("pr", [q for q, on in zip(agent.FIELDS, mask) if on])
+                                         for mask in itertools.product((False, True), repeat=len(agent.FIELDS)) if any(mask)]
+        for kind, asked in sets:
+            prompt = agent.rules(kind, asked)
+            sent = heading.findall(prompt)
+            for name in re.findall(r'As in "([^"\n]+)"', prompt):
+                self.assertIn(name, book, f"{kind} {asked}: no section {name!r}")
+            for name in [n for n in re.findall(r'"([^"\n]+)"', prompt) if n in book]:
+                self.assertIn(name, sent, f"{kind} {asked}: {name!r} is named but not sent")
     def test_invalid_verdict_falls_back(self):
         v, errors = decide.validate_verdict("pr", {"low_effort": "extreme", "confirmed_oversight": "yes", "bogus": 1,
                                                    "real_user": "strong", "real_user_quote": 7})
