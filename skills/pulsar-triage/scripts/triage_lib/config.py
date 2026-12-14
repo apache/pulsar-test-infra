@@ -130,6 +130,11 @@ DEFAULTS: dict = {
     "pr_template_file": ".github/PULL_REQUEST_TEMPLATE.md",
     # A time (ISO 8601, UTC) to use instead of the one found from the history. Empty: found from the history.
     "oversight_checkbox_since": "",
+    # Issues opened before the triage was taken into use are not picked up as new (the backlog is left alone). That
+    # time is when this workflow file came to the default branch of the repository; empty: no limit.
+    "workflow_file": ".github/workflows/triage.yaml",
+    # A time (ISO 8601, UTC) to use instead of the one found from the workflow file. Empty: found from the file.
+    "issues_since": "",
     "limits": {"text_chars": 6000, "comment_chars": 1500, "comments": 40, "patch_chars": 12000, "files": 300},
 }
 

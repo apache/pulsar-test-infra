@@ -154,7 +154,8 @@ def cmd_decide(args, cfg):
     _print_plan(plan, done, True)
 
 
-def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = None, state_note: str | None = None) -> str:
+def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = None, state_note: str | None = None,
+             older: dict | None = None) -> str:
     # Items that did not change since the last run keep their row, so that the table is the whole queue.
     kept = [{"plan": {**row, "requests": [{"code": c} for c in row.get("requests") or []], "proposals": [], "verdict": {},
                       "kept_proposals": row.get("proposals") or []},
@@ -191,6 +192,14 @@ def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = 
     if broken:
         lines += ["", "### Failed", ""]
         lines += [f"- #{r['plan']['number']}: {r['failed']}" for r in broken]
+    if older and older["since"] is None:
+        lines += ["", "### Issues", "", "Since when the triage is in use could not be found out: no new issues were picked up in this run."]
+    elif older:
+        n = "An unknown number of" if older["count"] is None else older["count"]
+        lines += ["", "### Older issues", "",
+                  f"Issues opened before {older['since']}, when the triage was taken into use, are not picked up. {n} open "
+                  f"issue(s) from before that have no triage label: [list]({older['url']}). A committer can add the "
+                  "`triage/retriage` label to an issue to have it triaged."]
     unread = [r for r in results if (r["plan"]["skip"] or "").startswith("could not be read")]
     if unread:
         lines += ["", "### Not triaged: incomplete data", ""]
@@ -326,7 +335,9 @@ def cmd_run(args, cfg):
     state.facts = collect.export_facts() or state.facts
     state.save()
     unchanged = [r for r in unchanged if (r.get("kind"), r.get("number")) not in seen]  # read after all, as displaced
-    summary = _summary(results, args.apply, unchanged, state.note)
+    # Said only by a run that went through the queue of issues, not by one that was given numbers.
+    older = collect.older_issues(repo, cfg) if not (args.pr or args.issue) and (args.issues or not args.prs) else None
+    summary = _summary(results, args.apply, unchanged, state.note, older)
     for path in filter(None, [args.summary, os.environ.get("GITHUB_STEP_SUMMARY")]):
         with open(path, "a") as f:
             f.write(summary)

@@ -28,6 +28,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from . import github as gh
 from . import signals as S
@@ -663,6 +664,7 @@ def title_rules(repo: str, cfg: dict) -> dict | None:
 # line, the time is not looked up again, whatever else changes in the template. Without the line there is no time.
 _stored_facts: dict = {}
 _TEMPLATE_COMMITS = 20
+_STAMP_RE = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
 
 
 def import_facts(facts) -> None:
@@ -673,6 +675,10 @@ def import_facts(facts) -> None:
             and re.fullmatch(r"|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", f["since"]) \
             and (f["since"] == "" or f["since"] <= datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")):
         _stored_facts["oversight_box"] = {"blob": f["blob"], "since": f["since"]}
+    f = facts.get("in_use") if isinstance(facts, dict) else None
+    if isinstance(f, dict) and isinstance(f.get("since"), str) and re.fullmatch(_STAMP_RE, f["since"]) \
+            and f["since"] <= datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"):
+        _stored_facts["in_use"] = {"since": f["since"]}
 
 
 def export_facts() -> dict:
@@ -767,6 +773,54 @@ def issues_changed_since(repo: str, since: str) -> set[int] | None:
     return {n["number"] for n in found["nodes"] if n}
 
 
+def issues_since(repo: str, cfg: dict) -> str | None:
+    """Issues opened before this time are not picked up as new: the triage starts with the issues that come in
+    after it was taken into use, and leaves the backlog alone. The time is the one in the configuration, or else
+    the time the workflow that runs the triage came to the default branch (the oldest commit of that file), found
+    once and kept in the state between runs. Empty: no such workflow there, so no limit (a run by hand). None: it
+    could not be found out, and the caller picks up no new issues in this run."""
+    if cfg.get("issues_since"):
+        return cfg["issues_since"]
+    if not cfg.get("workflow_file"):
+        return ""
+    key = ("issues-since", repo)
+    if key not in _cache:
+        known = _stored_facts.get("in_use")
+        if known:
+            _cache[key] = known["since"]
+        else:
+            try:
+                commits = gh.rest("GET", f"repos/{repo}/commits?path={cfg['workflow_file']}&per_page=100")
+                since = commits[-1]["commit"]["committer"]["date"] if commits else ""
+                _cache[key] = since if since == "" or re.fullmatch(_STAMP_RE, since) else None
+            except (gh.GitHubError, KeyError, TypeError, IndexError):
+                _cache[key] = None
+            if _cache[key]:
+                _stored_facts["in_use"] = {"since": _cache[key]}
+    return _cache[key]
+
+
+def older_issues(repo: str, cfg: dict) -> dict | None:
+    """What the run summary says about the issues that `issues_since` leaves out: how many open issues without a
+    triage label there are from before that time, and where to see them. None: there is no limit."""
+    since = issues_since(repo, cfg)
+    if since == "":
+        return None
+    if since is None:
+        return {"since": None}
+    q = f"repo:{repo} is:issue is:open {_untriaged(cfg)} created:<{since}"
+    try:
+        count = gh.graphql("query($q:String!){ search(query:$q, type:ISSUE, first:1){ issueCount } }", {"q": q})["search"]["issueCount"]
+    except (gh.GitHubError, KeyError, TypeError):
+        count = None
+    return {"since": since, "count": count, "url": f"https://github.com/{repo}/issues?q=" + quote(q.split(" ", 1)[1])}
+
+
+def _untriaged(cfg: dict) -> str:
+    L = cfg["labels"]
+    return " ".join(f'-label:"{L[k]}"' for k in ("passed", "waiting", "maintainer", "priority_high", "priority_medium", "priority_low"))
+
+
 def candidates(repo: str, kind: str, cfg: dict, order: str = "updated-desc") -> list[dict]:
     """Open items to look at now, in this order: re-triage requested by a committer, the author responded to a
     request, never triaged, changed after passing. Four searches (the second reads up to five pages), whatever the number of open items; the caller applies
@@ -778,7 +832,12 @@ def candidates(repo: str, kind: str, cfg: dict, order: str = "updated-desc") -> 
     L = cfg["labels"]
     typ = "is:pr draft:false" if kind == "pr" else "is:issue"
     base = f"repo:{repo} {typ} is:open"
-    done = " ".join(f'-label:"{L[k]}"' for k in ("passed", "waiting", "maintainer", "priority_high", "priority_medium", "priority_low"))
+    done = _untriaged(cfg)
+    # Issues from before the triage was taken into use are not picked up as new. A committer's triage/retriage
+    # label still brings one in, and so does asking for it by number.
+    since = issues_since(repo, cfg) if kind == "issue" else ""
+    if since:
+        done += f" created:>={since}"
     searches = [
         ("retriage", f'{base} label:"{L["retriage"]}" sort:updated-desc', 50, 1),
         # Waiting items are filtered after the search (did the author respond?), so one page could be filled by
@@ -788,6 +847,8 @@ def candidates(repo: str, kind: str, cfg: dict, order: str = "updated-desc") -> 
         # A state label is not final: what was pushed or edited after it has not been looked at.
         ("changed", f'{base} label:"{L["passed"]}","{L["maintainer"]}" sort:updated-desc', 100, 1),
     ]
+    if since is None:
+        searches = [s for s in searches if s[0] != "new"]
     out, seen = [], set()
     for reason, q, n, pages in searches:
         nodes, after = [], None

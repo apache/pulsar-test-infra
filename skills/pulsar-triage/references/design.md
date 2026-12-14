@@ -257,6 +257,17 @@ The judge talks to the ASF LLM gateway (`https://llm.apache.org`, model `gemma4-
   answer it needed is left unlabelled for the next run, and after three failures in a row the judge is not
   called again in that run.
 
+## The backlog of issues
+
+Issues opened before the triage was taken into use are not picked up as new. The rules for issues are made for
+reports as they come in; old issues need rules of their own first (for example closing one that was reported for
+a version that is no longer supported, with a request to reopen it when it still happens on a supported one).
+The time is when `.github/workflows/triage.yaml` came to the default branch of the repository, found from the
+file's history once and kept in the state; `issues_since` in the configuration replaces it. The run summary says
+how many open issues without a triage label are left out and links the list. A committer brings one in with the
+`triage/retriage` label, or by running the workflow with its number. Pull requests are picked up whatever their
+age. When the time cannot be found out, a run picks up no new issues.
+
 ## Template changes proposed with this work
 
 - `bug-report.yml`: a "Deployment and resources" field (deployment type, node counts, CPU and memory requests

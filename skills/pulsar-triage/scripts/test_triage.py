@@ -799,6 +799,78 @@ jobs:
         self.assertEqual([r["code"] for r in decide.decide(pr(oversight_since=""), cfg)["requests"]], ["oversight-box"])
         self.assertEqual(decide.decide(pr(oversight_since="not a time"), CFG)["requests"], [])
 
+    def test_issues_from_before_the_triage_are_not_picked_up(self):
+        from triage_lib import collect, github
+        import triage
+        saved = (dict(collect._cache), dict(collect._stored_facts), github.graphql, github.rest)
+        queries, rest_calls, commits = [], [], [[{"commit": {"committer": {"date": "2026-11-20T09:00:00Z"}}},
+                                                 {"commit": {"committer": {"date": "2026-11-15T10:00:00Z"}}}]]
+
+        def graphql(q, v=None, **kw):
+            queries.append(v["q"])
+            return {"search": {"nodes": [], "pageInfo": {"endCursor": None, "hasNextPage": False}, "issueCount": 399}}
+
+        def rest(method, path, **kw):
+            rest_calls.append(path)
+            if commits[0] is None:
+                raise github.GitHubError(502, "bad gateway")
+            return commits[0]
+        github.graphql, github.rest = graphql, rest
+
+        def new_query(kind, cfg=CFG):
+            queries.clear()
+            collect.candidates("apache/pulsar", kind, cfg)
+            return next((q for q in queries if "-label:" in q), None)
+        try:
+            collect._cache.clear()
+            collect.import_facts({})
+            # New issues: only those opened since the workflow file came to the default branch (its oldest commit).
+            self.assertIn(" created:>=2026-11-15T10:00:00Z", new_query("issue"))
+            self.assertIn(".github/workflows/triage.yaml", rest_calls[0])
+            # Pull requests are picked up whatever their age, and so are issues a committer asked for with the label.
+            self.assertNotIn("created:", new_query("pr"))
+            self.assertFalse(any("created:" in q for q in queries if "triage/retriage" in q))
+            # Looked up once and kept between runs.
+            facts = collect.export_facts()
+            self.assertEqual(facts["in_use"], {"since": "2026-11-15T10:00:00Z"})
+            collect._cache.clear()
+            rest_calls.clear()
+            collect.import_facts(json.loads(json.dumps(facts)))
+            self.assertIn(" created:>=2026-11-15T10:00:00Z", new_query("issue"))
+            self.assertEqual(rest_calls, [])
+            # The summary says how many are left out and where to see them.
+            older = collect.older_issues("apache/pulsar", CFG)
+            self.assertEqual((older["since"], older["count"]), ("2026-11-15T10:00:00Z", 399))
+            self.assertIn("created:<2026-11-15T10:00:00Z", queries[-1])
+            text = triage._summary([], True, None, None, older)
+            self.assertIn("399 open issue(s)", text)
+            self.assertIn("https://github.com/apache/pulsar/issues?q=is%3Aissue", text)
+            # A time in the configuration wins. An entry in the state that is not ours is not used.
+            cfg = {**copy.deepcopy(CFG), "issues_since": "2026-01-01T00:00:00Z"}
+            self.assertIn(" created:>=2026-01-01T00:00:00Z", new_query("issue", cfg))
+            for bad in ({"in_use": {"since": "2999-01-01T00:00:00Z"}}, {"in_use": {"since": "x created:>=1"}}, {"in_use": "x"}):
+                collect.import_facts(bad)
+                self.assertNotIn("in_use", collect.export_facts())
+            # No such workflow in the repository (a run by hand elsewhere): no limit, and nothing to say.
+            collect._cache.clear()
+            collect.import_facts({})
+            commits[0] = []
+            self.assertNotIn("created:", new_query("issue"))
+            self.assertIsNone(collect.older_issues("apache/pulsar", CFG))
+            # The time could not be found out: no new issues in this run, the other searches still run.
+            collect._cache.clear()
+            commits[0] = None
+            self.assertIsNone(new_query("issue"))
+            self.assertEqual(len(queries), 3)
+            self.assertIn("could not be found out", triage._summary([], True, None, None, collect.older_issues("apache/pulsar", CFG)))
+            self.assertNotIn("in_use", collect.export_facts())
+        finally:
+            collect._cache.clear()
+            collect._cache.update(saved[0])
+            collect._stored_facts.clear()
+            collect._stored_facts.update(saved[1])
+            github.graphql, github.rest = saved[2:]
+
     def test_apply_is_gated(self):
         from triage_lib import actions, github
         item = pr(linked_issues=[issue_ref(willing_to_submit_pr=True, updated_at="2026-12-10T00:00:00Z")])
