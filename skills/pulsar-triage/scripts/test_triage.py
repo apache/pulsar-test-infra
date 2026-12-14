@@ -646,7 +646,7 @@ class Rules(unittest.TestCase):
             collect._cache.update(saved[4])
 
     def test_run_writes_nothing_the_judge_did_not_answer_for(self):
-        """An apply run whose judge fails leaves every item it asked about for the next run, not only one that would pass."""
+        """An apply run whose judge fails writes nothing to the items it asked about, except a report of a vulnerability."""
         import argparse, contextlib, io, json, tempfile
         from pathlib import Path
         import triage
@@ -656,9 +656,11 @@ class Rules(unittest.TestCase):
                  "the unload finishes. This moves the check after the wait and returns a redirect instead. "
                  "Added OwnershipCacheTest.testLookupDuringUnload, which fails without the change. " * 2)
         # Four PRs whose description is in prose: the judge is asked, and without its answer the form check asks
-        # for the template. The fifth is by an author with a track record and asks the judge nothing.
+        # for the template. The fifth is by an author with a track record and asks the judge nothing. The sixth
+        # reads like the fix of a vulnerability: it goes to a maintainer whatever the judge would say.
         items = {n: pr(number=n, body=prose, updated_at="2026-12-10T10:00:00Z") for n in (1, 2, 3, 4)}
         items[5] = pr(number=5, author=author(merged_prs=9), updated_at="2026-12-10T10:00:00Z")
+        items[6] = pr(number=6, title="[fix][proxy] Fix an authentication bypass", body=prose, updated_at="2026-12-10T10:00:00Z")
         self.assertEqual(decide.decide(items[1], CFG)["state"], "waiting")
         judged, applied = [], []
 
@@ -689,11 +691,11 @@ class Rules(unittest.TestCase):
         # Three failures in a row, and the fourth item is not asked at all. None of the four gets a label or a
         # comment, and none is remembered: the next run reads them again.
         self.assertEqual(judged, [1, 2, 3])
-        self.assertEqual(applied, [5])
+        self.assertEqual(applied, [5, 6])
         self.assertEqual(sorted(json.loads((tmp / "state.json").read_text())["items"]), ["pr/5"])
         summary = (tmp / "summary.md").read_text()
-        self.assertIn("Left for the next run", summary)
-        self.assertIn("#4: the judge was not called", summary)
+        self.assertIn("#4: the judge was not called: it failed three times in a row in this run; left for the next run", summary)
+        self.assertIn("#6: the judge was not called: it failed three times in a row in this run; decided from hard signals", summary)
 
     def test_title_rules_from_the_workflow_file(self):
         workflow = """

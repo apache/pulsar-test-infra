@@ -186,9 +186,11 @@ def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = 
         lines += [f"- [{pl['kind']} #{pl['number']}]({pl['url']}): **{p['action']}**: {_reason(p)}" for pl, p in proposals]
     failed = [r for r in rows if r.get("llm_error")]
     if failed:
-        lines += ["", "### Left for the next run: the judge did not answer" if applied else
-                  "### Judged from hard signals only: an apply run leaves these for the next run", ""]
-        lines += [f"- #{r['plan']['number']}: {r['llm_error']}" for r in failed]
+        lines += ["", "### The judge did not answer", ""]
+        lines += [f"- #{r['plan']['number']}: {r['llm_error']}; "
+                  + ("left for the next run" if r.get("held") and applied else
+                     "decided from hard signals; an apply run leaves it for the next run" if r.get("held") else
+                     "decided from hard signals") for r in failed]
     broken = [r for r in results if r.get("failed")]
     if broken:
         lines += ["", "### Failed", ""]
@@ -303,9 +305,12 @@ def cmd_run(args, cfg):
         if verdict is None and "oversight" in decide.questions(item, sig):
             plan["refresh_waiting"] = False
         done, failed = None, None
-        if args.apply and not plan["skip"] and llm_error and verdict is None:
-            # A question was asked and not answered. Its answer could change the plan: take a request, a flag or a
-            # close away, or make it "passed". So nothing is written, and the item is left for the next run.
+        # A question was asked and not answered. Its answer could change the plan: take a request, a flag or a
+        # close away, or make it "passed". So nothing is written, and the item is left for the next run. A report
+        # of a vulnerability that is not public goes to a maintainer all the same: that plan says nothing in
+        # public, and no answer could change it.
+        held = bool(llm_error and verdict is None and not plan["skip"] and not any(p.get("private") for p in plan["proposals"]))
+        if args.apply and held:
             done = ["skipped: the judge did not answer, so nothing is decided yet"]
         elif args.apply and not plan["skip"]:
             try:
@@ -315,7 +320,7 @@ def cmd_run(args, cfg):
                 done = [f"FAILED: {e}"]
                 failures += 1
         _print_plan(plan, done, args.verbose)
-        results.append({"plan": plan, "done": done or [], "llm_error": llm_error, "failed": failed, "judge": judge_stats})
+        results.append({"plan": plan, "done": done or [], "llm_error": llm_error, "held": held, "failed": failed, "judge": judge_stats})
         # Remembered only when the decision is complete: an item whose judge did not answer, or whose plan was
         # not carried out, is looked at again by the next run.
         settled = not failed and not (llm_error and verdict is None) and not any(d.startswith("skipped:") for d in done or []) \

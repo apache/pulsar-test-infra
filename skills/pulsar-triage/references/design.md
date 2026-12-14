@@ -254,8 +254,10 @@ The judge talks to the ASF LLM gateway (`https://llm.apache.org`, model `gemma4-
   minutes before its first tool call) and tool search is off (`ENABLE_TOOL_SEARCH=false`, so the tools are in the
   prompt). If the judge fails or times out, an apply run writes nothing to that item: the answer could take a
   request, a flag or a close away, or make it `triage/passed`. The item keeps what it had, is not remembered in
-  the state, and is read again by the next run; the summary lists it as left for the next run. A dry run shows
-  the plan from the hard signals. A verdict submitted before the failure is used. After three failures in a row
+  the state, and is read again by the next run; the summary lists it as left for the next run. The exception is
+  an item that reads like the report or the fix of a vulnerability that is not public: it goes to a maintainer
+  all the same, since that plan says nothing in public and no answer could change it. A dry run shows the plan
+  from the hard signals. A verdict submitted before the failure is used. After three failures in a row
   the judge is not called again in that run, and the rest of the items it would have been asked about are left
   for the next run as well.
 
