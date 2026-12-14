@@ -645,6 +645,56 @@ class Rules(unittest.TestCase):
             collect._cache.clear()
             collect._cache.update(saved[4])
 
+    def test_run_writes_nothing_the_judge_did_not_answer_for(self):
+        """An apply run whose judge fails leaves every item it asked about for the next run, not only one that would pass."""
+        import argparse, contextlib, io, json, tempfile
+        from pathlib import Path
+        import triage
+        from triage_lib import agent
+        tmp = Path(tempfile.mkdtemp())
+        prose = ("Lookups fail with a 500 when the bundle is being unloaded, because the ownership cache is read before "
+                 "the unload finishes. This moves the check after the wait and returns a redirect instead. "
+                 "Added OwnershipCacheTest.testLookupDuringUnload, which fails without the change. " * 2)
+        # Four PRs whose description is in prose: the judge is asked, and without its answer the form check asks
+        # for the template. The fifth is by an author with a track record and asks the judge nothing.
+        items = {n: pr(number=n, body=prose, updated_at="2026-12-10T10:00:00Z") for n in (1, 2, 3, 4)}
+        items[5] = pr(number=5, author=author(merged_prs=9), updated_at="2026-12-10T10:00:00Z")
+        self.assertEqual(decide.decide(items[1], CFG)["state"], "waiting")
+        judged, applied = [], []
+
+        async def failing_judge(item, sig, cfg, **kw):
+            judged.append(item["number"])
+            return {"verdict": None, "error": "timed out after 300s", "asked": decide.questions(item, sig), "turns": 0,
+                    "calls": [], "usage": {"input_tokens": 0, "output_tokens": 0}, "seconds": 300, "cost_usd": None}
+        args = argparse.Namespace(apply=True, no_llm=False, model=None, permission_mode=None, limit=10, verbose=False,
+                                  state=str(tmp / "state.json"), reset_state=False, summary=str(tmp / "summary.md"), json=None,
+                                  pr=None, issue=None, prs=True, issues=False, order="updated-desc")
+        saved = (triage._targets, triage._is_committer, collect.collect, collect.issues_changed_since, agent.judge,
+                 agent.prompt_parts, actions.apply, dict(collect._cache))
+        triage._targets = lambda args, cfg: [{"kind": "pr", "number": n, "reason": "new", "author": "alice",
+                                              "association": "NONE", "updated_at": items[n]["updated_at"]} for n in items]
+        triage._is_committer = lambda repo, t: False
+        collect.collect = lambda repo, kind, n, cfg, author=None: dict(items[n])
+        collect.issues_changed_since = lambda repo, since: set()
+        agent.judge, agent.prompt_parts = failing_judge, lambda *a, **kw: None
+        actions.apply = lambda repo, plan, cfg: (applied.append(plan["number"]), ["labelled"])[1]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                triage.cmd_run(args, CFG)
+        finally:
+            (triage._targets, triage._is_committer, collect.collect, collect.issues_changed_since, agent.judge,
+             agent.prompt_parts, actions.apply) = saved[:7]
+            collect._cache.clear()
+            collect._cache.update(saved[7])
+        # Three failures in a row, and the fourth item is not asked at all. None of the four gets a label or a
+        # comment, and none is remembered: the next run reads them again.
+        self.assertEqual(judged, [1, 2, 3])
+        self.assertEqual(applied, [5])
+        self.assertEqual(sorted(json.loads((tmp / "state.json").read_text())["items"]), ["pr/5"])
+        summary = (tmp / "summary.md").read_text()
+        self.assertIn("Left for the next run", summary)
+        self.assertIn("#4: the judge was not called", summary)
+
     def test_title_rules_from_the_workflow_file(self):
         workflow = """
 jobs:

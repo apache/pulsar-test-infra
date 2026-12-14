@@ -186,7 +186,8 @@ def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = 
         lines += [f"- [{pl['kind']} #{pl['number']}]({pl['url']}): **{p['action']}**: {_reason(p)}" for pl, p in proposals]
     failed = [r for r in rows if r.get("llm_error")]
     if failed:
-        lines += ["", "### Judged from hard signals only", ""]
+        lines += ["", "### Left for the next run: the judge did not answer" if applied else
+                  "### Judged from hard signals only: an apply run leaves these for the next run", ""]
         lines += [f"- #{r['plan']['number']}: {r['llm_error']}" for r in failed]
     broken = [r for r in results if r.get("failed")]
     if broken:
@@ -302,8 +303,9 @@ def cmd_run(args, cfg):
         if verdict is None and "oversight" in decide.questions(item, sig):
             plan["refresh_waiting"] = False
         done, failed = None, None
-        if args.apply and not plan["skip"] and llm_error and verdict is None and plan["state"] == "passed":
-            # A question was asked and not answered: "passed" would be final, so the item is left for the next run.
+        if args.apply and not plan["skip"] and llm_error and verdict is None:
+            # A question was asked and not answered. Its answer could change the plan: take a request, a flag or a
+            # close away, or make it "passed". So nothing is written, and the item is left for the next run.
             done = ["skipped: the judge did not answer, so nothing is decided yet"]
         elif args.apply and not plan["skip"]:
             try:
