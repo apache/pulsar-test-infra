@@ -62,6 +62,22 @@ def _one(args) -> tuple[str, int]:
     return ("pr", args.pr[0]) if args.pr else ("issue", args.issue[0])
 
 
+PROVISIONAL = ("provisional: the author's permission on the repository could not be read with this token (GitHub "
+               "shows it only to a token with push access). The author is taken for a contributor, and a reviewer or "
+               "commenter whose permission could not be read does not count as a committer. A run with --apply skips "
+               "this item.")
+
+
+def _collect(args, cfg, kind: str, number: int, author: str | None = None) -> dict:
+    """The item, read for this run. Nothing is decided on partial data, but a run that writes nothing makes a plan
+    when the only gap is the author's permission: a contributor's token cannot read it, and the plan is then marked
+    as provisional. With --apply the item is skipped (decide.skip_reason)."""
+    item = collect.collect(cfg["repo"], kind, number, cfg, author)
+    if args.apply or item["incomplete"] != [collect.PERMISSION_UNREAD]:
+        return item
+    return {**item, "incomplete": [], "author": {**item["author"], "is_committer": False}, "provisional": PROVISIONAL}
+
+
 def _lite(item: dict, patches: bool) -> dict:
     out = dict(item)
     if not patches and "files" in out:
@@ -98,7 +114,7 @@ def cmd_list(args, cfg):
 
 def cmd_collect(args, cfg):
     kind, number = _one(args)
-    item = collect.collect(cfg["repo"], kind, number, cfg)
+    item = _collect(args, cfg, kind, number)
     sig = decide.compute_signals(item, cfg)
     json.dump({"item": _lite(item, args.patches), "signals": sig, "skip": decide.skip_reason(item),
                "questions": decide.questions(item, sig),
@@ -144,7 +160,7 @@ def cmd_decide(args, cfg):
         _, errors = decide.validate_verdict(kind, verdict)
         if errors:
             sys.exit("invalid verdict: " + "; ".join(errors))
-    item = collect.collect(cfg["repo"], kind, number, cfg)
+    item = _collect(args, cfg, kind, number)
     plan = decide.decide(item, cfg, verdict)
     done = actions.apply(cfg["repo"], plan, cfg) if args.apply else None
     if not args.apply and not plan["skip"]:
@@ -188,6 +204,10 @@ def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = 
     if failed:
         lines += ["", "### Judged from hard signals only", ""]
         lines += [f"- #{r['plan']['number']}: {r['llm_error']}" for r in failed]
+    provisional = [r for r in rows if r["plan"].get("provisional")]
+    if provisional:
+        lines += ["", "### Provisional plans", ""]
+        lines += [f"- #{r['plan']['number']}: {r['plan']['provisional']}" for r in provisional]
     broken = [r for r in results if r.get("failed")]
     if broken:
         lines += ["", "### Failed", ""]
@@ -246,7 +266,7 @@ def cmd_run(args, cfg):
             continue
         seen.add((t["kind"], t["number"]))
         try:
-            item = collect.collect(repo, t["kind"], t["number"], cfg, t.get("author"))
+            item = _collect(args, cfg, t["kind"], t["number"], t.get("author"))
         except Exception as e:  # one unreadable item does not stop the run
             print(f"{t['kind']} #{t['number']}: could not be read: {e}", file=sys.stderr)
             failures += 1
@@ -290,7 +310,7 @@ def cmd_run(args, cfg):
         if item["author"].get("from_state") and (plan.get("comment") or plan.get("review") or plan.get("close") or plan["flags"]):
             collect.refresh_person(repo, item["author"]["login"])
             try:
-                item = collect.collect(repo, t["kind"], t["number"], cfg)
+                item = _collect(args, cfg, t["kind"], t["number"])
             except Exception as e:
                 print(f"{t['kind']} #{t['number']}: could not be read again: {e}", file=sys.stderr)
                 failures += 1
@@ -317,7 +337,7 @@ def cmd_run(args, cfg):
         # Remembered only when the decision is complete: an item whose judge did not answer, or whose plan was
         # not carried out, is looked at again by the next run.
         settled = not failed and not (llm_error and verdict is None) and not any(d.startswith("skipped:") for d in done or []) \
-            and not (plan["skip"] or "").startswith("could not be read")
+            and not (plan["skip"] or "").startswith("could not be read") and not plan["provisional"]
         if settled:
             # Recorded with the date of what was read. After this run wrote to the item its date is newer, so the
             # next run reads it once more if it is still selected: an answer that arrived in between is not lost.
