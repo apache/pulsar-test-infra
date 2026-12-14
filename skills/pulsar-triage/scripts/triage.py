@@ -63,9 +63,9 @@ def _one(args) -> tuple[str, int]:
 
 
 PROVISIONAL = ("provisional: the author's permission on the repository could not be read with this token (GitHub "
-               "shows it only to a token with push access). The author is taken for a contributor, and a reviewer or "
-               "commenter whose permission could not be read does not count as a committer. A run with --apply skips "
-               "this item.")
+               "shows it only to a token with push access). The author is taken for a contributor, and nobody else "
+               "whose permission could not be read counts as a committer either, reviewers and commenters among them. "
+               "A run with --apply skips this item.")
 
 
 def _collect(args, cfg, kind: str, number: int, author: str | None = None) -> dict:

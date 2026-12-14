@@ -305,7 +305,8 @@ be shown exactly the same text, the stored verdict is used instead of a new call
   saved (one search per run); the entry is older than its recheck time, which is 24 hours, or 3 hours while the
   item is a day old or its CI is running, for the rules that depend on the clock; the scripts, the rules or the
   configuration changed; the run has other settings (what is enforced, whether and with which model the judge
-  is asked); the item could not be read completely; the judge did not answer or the plan was not carried out.
+  is asked); the item could not be read completely, or its plan was provisional; the judge did not answer or the
+  plan was not carried out.
 - **Verdicts** are reused only for the same prompt, never for the ownership question (it reads discussions
   through tools), and a verdict that says something against the item or its author is not stored at all.
 - **Public.** Artifacts of a public repository can be read by anyone. The file holds what the run summary shows:

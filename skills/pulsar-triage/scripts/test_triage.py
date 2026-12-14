@@ -700,6 +700,7 @@ class Rules(unittest.TestCase):
             # The interactive flow: collect and decide without --apply.
             collected = json.loads(call(triage.cmd_collect)[0])
             self.assertIsNone(collected["skip"])
+            self.assertIs(collected["item"]["author"]["is_committer"], False)
             self.assertIn("could not be read with this token", collected["item"]["provisional"])
             self.assertIn("state: passed", call(triage.cmd_decide)[0])
             # With --apply nothing changes: the item is skipped and nothing is written.
