@@ -1059,7 +1059,7 @@ jobs:
 
     def test_judge_gets_the_rules_sections_its_rules_point_to(self):
         # A rule that reads As in "Question: security" is no help to a judge whose prompt does not hold that
-        # section: the issue judge was sent there and never got it. Every set of questions is tried.
+        # section: the issue judge was sent there and never got it.
         heading = re.compile(r"^## (.+)$", re.M)
         book = heading.findall((agent.SKILL_DIR / "references" / "rules.md").read_text())
         sets = [("issue", ["issue"])] + [("pr", [q for q, on in zip(agent.FIELDS, mask) if on])
@@ -1069,7 +1069,7 @@ jobs:
             sent = heading.findall(prompt)
             for name in re.findall(r'As in "([^"\n]+)"', prompt):
                 self.assertIn(name, book, f"{kind} {asked}: no section {name!r}")
-            for name in [n for n in re.findall(r'"([^"\n]+)"', prompt) if n in book]:
+            for name in re.findall('"(' + "|".join(map(re.escape, book)) + ')"', prompt):
                 self.assertIn(name, sent, f"{kind} {asked}: {name!r} is named but not sent")
     def test_invalid_verdict_falls_back(self):
         v, errors = decide.validate_verdict("pr", {"low_effort": "extreme", "confirmed_oversight": "yes", "bogus": 1,
