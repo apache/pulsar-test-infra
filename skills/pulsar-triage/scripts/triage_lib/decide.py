@@ -528,6 +528,13 @@ def decide(item: dict, cfg: dict, verdict: dict | None = None, sig: dict | None 
                 # they are this issue's author's or a committer's, the judge quoted them and they are really there.
                 # One issue's agreement does not cover another issue.
                 # Where the reporter has their own PR open, that PR is their answer.
+                # The reporter approved this PR: that is their answer as well, and it needs no words to quote. A
+                # committer's approval is different: that reviewer may not have noticed whose issue it is.
+                if o["kind"] == "author-willing" and any(
+                        r["author"] == o["issue_author"] and r.get("state") == "APPROVED" and not r.get("is_bot")
+                        for r in item.get("reviews", [])):
+                    notes.append(f"issue #{o['issue']} has an owner, but @{o['issue_author']} approved this PR")
+                    continue
                 if o["owner_engaged"] and o["kind"] == "author-willing":
                     said = agreement_texts(item, issues[o["issue"]]) if o["issue"] in issues else []
                     if v["coordinated_with_issue_author"] and _quoted(v["agreement_quote"], said):
