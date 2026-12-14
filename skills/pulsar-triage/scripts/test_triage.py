@@ -357,6 +357,28 @@ class Rules(unittest.TestCase):
         p = self.plan(pr(linked_issues=[willing(updated_at="2026-12-10T00:00:00Z")]), None, close=True)
         self.assertEqual(p["ownership_basis"], [{"issue": 100, "updated_at": "2026-12-10T00:00:00Z"}])
 
+    def test_reporter_approval_hands_the_issue_over(self):
+        willing = lambda **kw: issue_ref(willing_to_submit_pr=True, **kw)  # noqa: E731
+        # The reporter approved the PR (#27775): that is their answer, with or without the judge.
+        approved = [comment("bob", "", state="APPROVED")]
+        for verdict in (None, JUDGED):
+            p = self.plan(pr(linked_issues=[willing()], reviews=approved), verdict, close=True)
+            self.assertEqual((p["state"], p["close"], p["comment"], p["flags"]), ("passed", False, None, []))
+            self.assertIn("issue #100 has an owner, but @bob approved this PR", p["notes"])
+        # A review that only comments is not an answer: the reporter spoke, so a maintainer decides.
+        p = self.plan(pr(linked_issues=[willing()], reviews=[comment("bob", "", state="COMMENTED")]), None, close=True)
+        self.assertEqual((p["state"], p["close"], p["comment"]), ("maintainer", False, None))
+        # Somebody else's approval is not the reporter's.
+        other = [comment("carol", "", state="APPROVED")]
+        self.assertTrue(self.plan(pr(linked_issues=[willing()], reviews=other), None, close=True)["close"])
+        # The approval answers only for the reporter who gave it.
+        two = pr(linked_issues=[willing(), issue_ref(number=101, author="erin", willing_to_submit_pr=True)], reviews=approved)
+        p = self.plan(two, None, close=True)
+        self.assertEqual((p["close"], [r["issue"] for r in p["requests"]]), (True, [101]))
+        # The reporter's own PR stays their answer, whoever else they approve.
+        has_pr = issue_ref(open_prs=[{"number": 7, "author": "bob", "created_at": ago(0.1), "is_draft": False}])
+        self.assertTrue(self.plan(pr(linked_issues=[has_pr], reviews=approved), None, close=True)["close"])
+
     def test_second_review_findings(self):
         willing = lambda **kw: issue_ref(willing_to_submit_pr=True, **kw)  # noqa: E731
         # The reporter answers on the issue without naming anyone: that is read, not closed over.
