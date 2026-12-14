@@ -76,7 +76,7 @@ def rules(kind: str, asked: list[str]) -> str:
     text = (SKILL_DIR / "references" / "rules.md").read_text()
     sections = {m.group(1).strip(): m.group(0) for m in re.finditer(r"^## (.+?)\n.*?(?=^## |\Z)", text, re.S | re.M)}
     if kind == "issue":
-        names = ["Issue verdict", "How to work"]
+        names = ["Issue verdict", "Question: security", "How to work"]
     else:
         names = ["What Pulsar expects from a contribution", "Quotes"] + [f"Question: {q}" for q in asked] \
             + ["Question: security", "How to work"]
