@@ -159,16 +159,13 @@ def cmd_decide(args, cfg):
 
 def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = None, state_note: str | None = None,
              older: dict | None = None) -> str:
-    # Items that did not change since the last run keep their row, so that the table is the whole queue.
-    kept = [{"plan": {**row, "requests": [{"code": c} for c in row.get("requests") or []], "proposals": [], "verdict": {},
-                      "kept_proposals": row.get("proposals") or []},
-             "done": ["unchanged since the last run"], "unchanged": True} for row in unchanged or []]
-    fresh = len([r for r in results if not r["plan"]["skip"]])
-    results = results + kept
+    # Items that did not change since the last run are counted, not listed: the table is what this run looked at,
+    # so that it does not grow with every run. What still waits for a maintainer on them stays listed below.
+    kept = [(row, p) for row in unchanged or [] for p in row.get("proposals") or []]
     rows = [r for r in results if not r["plan"]["skip"]]
     lines = [f"## Pulsar triage ({'applied' if applied else 'dry run'})", "",
-             f"{fresh} triaged, {len(results) - len(rows)} skipped"
-             + (f", {len(kept)} unchanged since the last run and not read again" if kept else "") + "."
+             f"{len(rows)} triaged, {len(results) - len(rows)} skipped"
+             + (f", {len(unchanged)} unchanged since the last run and not read again" if unchanged else "") + "."
              + (f" State: {state_note}." if state_note else ""), ""]
     if rows:
         lines += ["| Item | Author | Lane | Priority | State | Flags | Requests | Actions |", "|---|---|---|---|---|---|---|---|"]
@@ -177,13 +174,13 @@ def _summary(results: list[dict], applied: bool, unchanged: list[dict] | None = 
         lanes = {"needs-maintainer": -1, "ready-to-merge": 0, "approved": 1, "needs-first-review": 2, "needs-review": 2, "pip": 3, "needs-author": 4, None: 5}
         for r in sorted(rows, key=lambda r: (lanes[r["plan"]["lane"]], -(r["plan"].get("score") or 0))):
             p = r["plan"]
-            acts = r["done"] if applied or r.get("unchanged") else actions.describe(p)
+            acts = r["done"] if applied else actions.describe(p)
             lane = f"{p['lane']}: {'; '.join(p['lane_why'])}" if p["lane"] else "-"
             lines.append(f"| [{p['kind']} #{p['number']}]({p['url']}) | `{p['author']}` | {lane} | {p['priority'] or '-'} | "
                          f"{p['state'] or 'ranked only'} | {', '.join(p['flags'] + p['value']) or '-'} | "
                          f"{', '.join(x['code'] for x in p['requests']) or '-'} | {'; '.join(acts) or '-'} |")
     proposals = [(r["plan"], p) for r in rows for p in r["plan"]["proposals"] if not p["enforced"]]
-    proposals += [(r["plan"], p) for r in rows for p in r["plan"].get("kept_proposals", [])]
+    proposals += kept
     if proposals:
         lines += ["", "### Waiting for a maintainer", ""]
         lines += [f"- [{pl['kind']} #{pl['number']}]({pl['url']}): **{p['action']}**: {_reason(p)}" for pl, p in proposals]

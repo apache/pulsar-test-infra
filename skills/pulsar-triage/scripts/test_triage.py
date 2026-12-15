@@ -23,7 +23,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import sys
 import unittest
@@ -582,8 +584,10 @@ class Rules(unittest.TestCase):
                "score": 0, "skip": None, "title": "t", "requests": ["title", "template"],
                "proposals": [{"action": "close", "reason": "#4 was opened earlier for issue #100"}]}
         text = triage._summary([], False, [row], None)
-        self.assertIn("title, template", text)
-        self.assertIn("unchanged since the last run", text)
+        # Counted, not listed: the table does not grow with every run. What waits for a maintainer stays.
+        self.assertIn("1 unchanged since the last run", text)
+        self.assertNotIn("| Item |", text)
+        self.assertNotIn("pull/5) | `alice`", text)
         self.assertIn("**close**: #4 was opened earlier", text)
 
     def test_run_with_state(self):
@@ -1431,8 +1435,10 @@ class WorkflowRun(unittest.TestCase):
             {"APPLY": "yes"},
             {"USE_LLM": "1"},
         ):
-            with self.subTest(env=env), self.assertRaises(SystemExit) as raised:
+            # The message is a workflow command: printed by a test it would become an annotation of the run.
+            with self.subTest(env=env), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
                 ci_run.command(env)
+            self.assertIn("::error::", err.getvalue())
             self.assertEqual(raised.exception.code, 2)
 
 

@@ -292,7 +292,8 @@ account rules the Pulsar community agreed on, which Magpie deliberately does not
 A run stores what it saw of each item in a JSON file (`triage_lib/state.py`), and the workflow keeps that file
 between runs as an artifact with the ASF [stash](https://github.com/apache/infrastructure-actions/tree/main/stash)
 actions. The next run skips an item whose `updatedAt` has not moved: it is not read, not judged and not counted in
-the limit, and it keeps its row in the summary, marked as unchanged. When an item did change but the judge would
+the limit. The summary lists what the run looked at and only counts the unchanged items, with what still waits
+for a maintainer on them. When an item did change but the judge would
 be shown exactly the same text, the stored verdict is used instead of a new call.
 
 - **A cache, not the truth.** What was said and done is on GitHub (labels, the marker in the tool's comment), and
