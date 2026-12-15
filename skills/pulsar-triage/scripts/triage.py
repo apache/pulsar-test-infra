@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["claude-agent-sdk==0.2.189"]
+#
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 # Licensed to the Apache Software Foundation (ASF) under one
 # or more contributor license agreements.  See the NOTICE file
