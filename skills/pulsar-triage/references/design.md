@@ -252,10 +252,14 @@ The judge talks to the ASF LLM gateway (`https://llm.apache.org`, model `gemma4-
 - The gateway serves small open-weight models. Two settings beyond the gateway's Claude Code page are needed
   for the tool loop to work with `gemma4-26b`: extended thinking is disabled (otherwise the model thinks for
   minutes before its first tool call) and tool search is off (`ENABLE_TOOL_SEARCH=false`, so the tools are in the
-  prompt). If the judge fails or times out, the run degrades to hard signals for that item and says so in the
-  summary; a verdict submitted before the failure is used. An item that would get `triage/passed` without the
-  answer it needed is left unlabelled for the next run, and after three failures in a row the judge is not
-  called again in that run.
+  prompt). If the judge fails or times out, an apply run writes nothing to that item: the answer could take a
+  request, a flag or a close away, or make it `triage/passed`. The item keeps what it had, is not remembered in
+  the state, and is read again by the next run; the summary lists it as left for the next run. The exception is
+  an item that reads like the report or the fix of a vulnerability that is not public: it goes to a maintainer
+  all the same, since that plan says nothing in public and no answer could change it. A dry run shows the plan
+  from the hard signals. A verdict submitted before the failure is used. After three failures in a row
+  the judge is not called again in that run, and the rest of the items it would have been asked about are left
+  for the next run as well.
 
 ## The backlog of issues
 
