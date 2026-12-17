@@ -649,6 +649,79 @@ class Rules(unittest.TestCase):
             collect._cache.clear()
             collect._cache.update(saved[4])
 
+    def test_dry_run_without_push_access(self):
+        """A contributor's token cannot read anybody's permission: a dry run makes a provisional plan, --apply skips."""
+        import argparse, contextlib, io, tempfile
+        import triage
+        from triage_lib import github
+        tmp = Path(tempfile.mkdtemp())
+        writes = []
+
+        def rest(method, path, body=None, **kw):
+            if "/collaborators/" in path:
+                raise github.GitHubError(403, '{"message":"Must have push access to view collaborator permission."}')
+            if method != "GET":
+                writes.append((method, path))
+                return {}
+            if path.endswith("/contents/.asf.yaml"):
+                return "github:\n  description: Pulsar\n"
+            return {"state": "open", "head": {"sha": pr()["head_sha"]}, "draft": False, "updated_at": pr()["updated_at"]}
+
+        def graphql(query, variables=None, **kw):
+            return {"m": {"issueCount": 3}, "o": {"issueCount": 1}, "i": {"issueCount": 0}}
+
+        def read(repo, kind, n, cfg, author_login=None):
+            # What collect_pr does with the author: the lookups go to the faked GitHub.
+            a = collect.author_info(repo, {"author": {"login": "alice", "__typename": "User"}, "authorAssociation": "CONTRIBUTOR"})
+            return pr(number=n, author={**a, "profile": author()["profile"]}, incomplete=list(a["unread"]))
+
+        def call(command, **kw):
+            args = argparse.Namespace(apply=False, no_llm=True, model=None, permission_mode=None, limit=10, verbose=False,
+                                      state=str(tmp / "state.json"), reset_state=False, summary=str(tmp / "summary.md"), json=None,
+                                      pr=[1], issue=None, prs=False, issues=False, order="updated-desc", patches=False, verdict=None)
+            vars(args).update(kw)
+            (tmp / "summary.md").write_text("")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                command(args, CFG)
+            return out.getvalue(), (tmp / "summary.md").read_text()
+        saved = (github.rest, github.graphql, collect.collect, dict(collect._cache))
+        github.rest, github.graphql, collect.collect = rest, graphql, read
+        collect._cache.clear()
+        try:
+            # The 403 is the only gap.
+            self.assertEqual(read("apache/pulsar", "pr", 1, CFG)["incomplete"], ["the author's permission on the repository"])
+            # A dry run makes a plan: the author is taken for a contributor, and the output says so.
+            out, summary = call(triage.cmd_run)
+            self.assertNotIn("skipped", out)
+            self.assertIn("state: passed", out)
+            self.assertIn("note: provisional: the author's permission on the repository could not be read with this token", out)
+            self.assertIn("### Provisional plans", summary)
+            self.assertIn("- #1: provisional: the author's permission", summary)
+            self.assertNotIn("Not triaged: incomplete data", summary)
+            # A provisional plan is not remembered: the next run reads the item again.
+            self.assertEqual(json.loads((tmp / "state.json").read_text())["items"], {})
+            # The interactive flow: collect and decide without --apply.
+            collected = json.loads(call(triage.cmd_collect)[0])
+            self.assertIsNone(collected["skip"])
+            self.assertIs(collected["item"]["author"]["is_committer"], False)
+            self.assertIn("could not be read with this token", collected["item"]["provisional"])
+            self.assertIn("state: passed", call(triage.cmd_decide)[0])
+            # With --apply nothing changes: the item is skipped and nothing is written.
+            out, summary = call(triage.cmd_run, apply=True)
+            self.assertIn("skipped: could not be read completely: the author's permission on the repository", out)
+            self.assertIn("Not triaged: incomplete data", summary)
+            self.assertIn("skipped: could not be read completely", call(triage.cmd_decide, apply=True)[0])
+            self.assertEqual(writes, [])
+            # Any other gap still skips the item in a dry run too.
+            collect.collect = lambda repo, kind, n, cfg, author_login=None: {**read(repo, kind, n, cfg), "incomplete": [
+                "the author's permission on the repository", "linked issue #100"]}
+            self.assertIn("skipped: could not be read completely", call(triage.cmd_run)[0])
+        finally:
+            github.rest, github.graphql, collect.collect = saved[:3]
+            collect._cache.clear()
+            collect._cache.update(saved[3])
+
     def test_title_rules_from_the_workflow_file(self):
         workflow = """
 jobs:

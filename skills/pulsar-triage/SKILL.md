@@ -18,7 +18,9 @@ TRIAGE="<this skill's directory>/scripts/triage.py"
 ```
 
 The script needs `uv` on PATH and a GitHub token (`GH_TOKEN`, or a logged-in `gh`). It triages `apache/pulsar`
-unless `TRIAGE_REPO` names another repository.
+unless `TRIAGE_REPO` names another repository. A token without push access to that repository cannot read the
+author's permission: a dry run then takes the author for a contributor and marks the plan as provisional, and
+`--apply` skips the item.
 
 ## Hard rules
 

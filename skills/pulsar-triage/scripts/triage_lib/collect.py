@@ -41,6 +41,9 @@ _MARKER_RE = re.compile(rf"<!--\s*{re.escape(MARKER)}\s*(\{{.*?\}})\s*-->", re.S
 # that is not a member's (the workflow's token), so the permission is looked up for those too.
 WRITE_ASSOCIATIONS = ("MEMBER", "OWNER", "COLLABORATOR", "CONTRIBUTOR")
 WRITE_PERMISSIONS = ("admin", "write")
+# GitHub shows a user's permission only to a token with push access to the repository. Without one, this is the
+# gap in `incomplete`, and a run that writes nothing may still make a plan (see triage.py).
+PERMISSION_UNREAD = "the author's permission on the repository"
 
 _COMMENT = "author{login __typename} authorAssociation body createdAt"
 _AUTHOR = """author{ login __typename ... on User { createdAt name company bio followers{totalCount}
@@ -341,7 +344,7 @@ def author_info(repo: str, node: dict) -> dict:
             info["permission"] = permission(repo, login)
             info["is_committer"] = is_committer(repo, login)
             if info["is_committer"] is None:
-                info["unread"].append("the author's permission on the repository")
+                info["unread"].append(PERMISSION_UNREAD)
             bypass = bypass_users(repo)
             if bypass is None:
                 info["unread"].append("bypass_users in .asf.yaml")

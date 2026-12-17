@@ -102,7 +102,10 @@ named with `--pr` or `--issue` is triaged whatever its age).
 Nothing is decided on partial data. An item is skipped, and listed under "Not triaged: incomplete data" in the
 summary, when the author's permission, their history or `bypass_users` cannot be read, when a linked issue cannot
 be read, when the PR links more than 5 issues, or when it changes more files than were read (300). A GraphQL
-response with errors fails the read instead of being used in part.
+response with errors fails the read instead of being used in part. A run that writes nothing still makes a plan
+when the author's permission is the only gap, because GitHub shows it only to a token with push access and most
+contributors who run the triage locally have none: the author is taken for a contributor, the plan says that it is
+provisional and why, and it is not stored in the state. A run with `--apply` skips the item.
 
 A committer's pull request (write permission on the repository) is **ranked only**: it gets a lane and a
 `triage/priority-*` label from the hard signals and nothing else. None of the rules below apply to it, the judge
@@ -303,7 +306,8 @@ be shown exactly the same text, the stored verdict is used instead of a new call
   saved (one search per run); the entry is older than its recheck time, which is 24 hours, or 3 hours while the
   item is a day old or its CI is running, for the rules that depend on the clock; the scripts, the rules or the
   configuration changed; the run has other settings (what is enforced, whether and with which model the judge
-  is asked); the item could not be read completely; the judge did not answer or the plan was not carried out.
+  is asked); the item could not be read completely, or its plan was provisional; the judge did not answer or the
+  plan was not carried out.
 - **Verdicts** are reused only for the same prompt, never for the ownership question (it reads discussions
   through tools), and a verdict that says something against the item or its author is not stored at all.
 - **Public.** Artifacts of a public repository can be read by anyone. The file holds what the run summary shows:

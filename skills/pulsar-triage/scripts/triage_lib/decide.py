@@ -453,9 +453,13 @@ def decide(item: dict, cfg: dict, verdict: dict | None = None, sig: dict | None 
             "proposals": [], "notes": [], "labels_add": [], "labels_remove": [], "comment": None, "review": None,
             "close": False, "llm": verdict is not None, "verdict": v, "head_sha": item.get("head_sha"),
             "updated_at": item.get("updated_at"), "rank_only": False, "dismiss_reviews": [], "refresh_waiting": False,
-            "lane": None, "lane_why": [], "why": [], "asked": []}
+            "lane": None, "lane_why": [], "why": [], "asked": [], "provisional": None}
     if plan["skip"]:
         return plan
+    if item.get("provisional"):
+        # A dry run that could not read the author's permission (triage.py): the plan says so.
+        plan["provisional"] = item["provisional"]
+        plan["notes"].append(item["provisional"])
     if rank_only(item):
         _, note = _regression(item)
         if note:
