@@ -570,8 +570,16 @@ def review_state(pr: dict, wait_days: float = 3) -> dict:
     }
 
 
-def ci_status(pr: dict, full_min: int, flaky: tuple[str, ...] = ()) -> str:
-    """green | partial | failing | flaky | cancelled | pending | none.
+def real_failures(pr: dict, flaky: tuple[str, ...] = (), gate: tuple[str, ...] = ()) -> list[str]:
+    """The failed checks that say something about the change: not the flaky ones, and not the gate before the CI."""
+    return [n for n in (pr.get("ci") or {}).get("failed", []) if not any(x.lower() in n.lower() for x in (*flaky, *gate))]
+
+
+def ci_status(pr: dict, full_min: int, flaky: tuple[str, ...] = (), gate: tuple[str, ...] = ()) -> str:
+    """green | partial | failing | not-run | flaky | cancelled | pending | none.
+
+    `not-run`: the gate before the CI stopped it (the PR waits for reviews or the ready-to-test label, or it is
+    stacked), and nothing else failed. It stays so after the PR became ready, until the CI is run again.
 
     `flaky`: the only failures are checks that are known to fail at random (and the roll-up checks that follow them).
 
@@ -582,8 +590,9 @@ def ci_status(pr: dict, full_min: int, flaky: tuple[str, ...] = ()) -> str:
     if ci is None:  # no per-check data
         return {"SUCCESS": "green", "FAILURE": "failing", "ERROR": "failing", "PENDING": "pending"}.get(pr.get("ci_state") or "", "none")
     if ci["failed"]:
-        real = [n for n in ci["failed"] if not any(f.lower() in n.lower() for f in flaky)]
-        return "failing" if real else "flaky"
+        if real_failures(pr, flaky, gate):
+            return "failing"
+        return "not-run" if any(g.lower() in n.lower() for n in ci["failed"] for g in gate) else "flaky"
     if ci["pending"]:
         return "pending"
     if ci["state"] in ("FAILURE", "ERROR"):

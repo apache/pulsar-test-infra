@@ -1208,6 +1208,22 @@ jobs:
         # Only the flaky suite fails: a rerun, not the author, is what is needed.
         flaky = {"state": "FAILURE", "total": 44, "failed": ["Flaky tests suite", "Pulsar CI checks completed"], "cancelled": 0, "pending": 0}
         self.assertEqual(lane(ci=flaky, reviews=approval), "approved")
+        # CI stopped at the readiness check has not run: the PR waits for its reviewers, not for its author.
+        stopped = {"state": "FAILURE", "total": 12, "failed": ["Preconditions", "Pulsar CI checks completed"], "cancelled": 0, "pending": 0}
+        p = self.plan(pr(ci=stopped, ci_state="FAILURE"))
+        self.assertEqual((p["lane"], p["requests"], p["state"]), ("needs-first-review", [], "passed"))
+        self.assertNotIn("-1 waits for the author", p["why"])
+        self.assertEqual(lane(ci=stopped, comments=[comment("dave", "looking", is_committer=True)]), "needs-review")
+        p = self.plan(pr(ci=stopped, reviews=approval))
+        self.assertEqual(p["lane"], "approved")
+        self.assertIn("CI was stopped before the tests", p["lane_why"][1])
+        # The same for a committer's PR. A large change is still asked for Personal CI, which needs no approval.
+        self.assertEqual(self.plan(pr(author=author(is_committer=True), ci=stopped))["lane"], "needs-first-review")
+        big = self.plan(pr(additions=900, ci=stopped))
+        self.assertIn("large change", big["requests"][0]["why"])
+        # Another check that failed next to it is a real failure, and the only one that is named.
+        p = self.plan(pr(ci={**stopped, "failed": ["Preconditions", "Build / unit tests"]}))
+        self.assertEqual((p["lane"], p["lane_why"][0]), ("needs-author", "CI fails: `Build / unit tests`"))
         # A leftover thread does not hold up an approved PR.
         old = [{"is_resolved": False, "is_outdated": False, "comments": [comment("carol", "Why?", created_at=ago(9))]}]
         self.assertEqual(lane(ci=green, reviews=approval, review_threads=[{**old[0], "is_outdated": True}]), "ready-to-merge")

@@ -104,6 +104,10 @@ DEFAULTS: dict = {
         # Checks whose failure alone does not mean the change is broken: the flaky-test suite and the roll-up
         # check that fails with it. Matched as case-insensitive substrings of the check name.
         "ci_flaky_checks": ["flaky tests", "checks completed"],
+        # The job that stops the CI of a pull request that is not ready for it: a draft, stacked on another one, or
+        # without the ready-to-test label and the required reviews. Its failure means that the CI has not run, which
+        # is not the author's to fix. Matched in the same way.
+        "ci_gate_checks": ["preconditions"],
         # A PR nobody has reviewed for this long ranks higher.
         "first_review_wait_days": 14,
     },

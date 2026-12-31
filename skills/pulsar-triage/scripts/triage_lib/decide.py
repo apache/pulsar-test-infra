@@ -174,7 +174,7 @@ def compute_signals(item: dict, cfg: dict) -> dict:
             ownership=S.issue_ownership(item, t),
             unanswered=S.unanswered(item, t),
             review=S.review_state(item, t["unanswered_days"]),
-            ci=S.ci_status(item, t["ci_full_min_checks"], tuple(t["ci_flaky_checks"])),
+            ci=S.ci_status(item, t["ci_full_min_checks"], tuple(t["ci_flaky_checks"]), tuple(t["ci_gate_checks"])),
             change=S.change_kind(paths),
             challenge=S.challenge(item),
             large=item["additions"] + item["deletions"] >= t["large_change_lines"] or item["changed_files"] >= t["large_change_files"],
@@ -345,8 +345,7 @@ def lane(item: dict, sig: dict, t: dict, open_requests: bool = False, hold: bool
     if r["changes_pending"]:
         why.append("changes requested by " + ", ".join(f"`{a}`" for a in r["changes_pending"]))
     if ci == "failing":
-        flaky = tuple(t["ci_flaky_checks"])
-        failed = [n for n in (item.get("ci") or {}).get("failed", []) if not any(f.lower() in n.lower() for f in flaky)]
+        failed = S.real_failures(item, tuple(t["ci_flaky_checks"]), tuple(t["ci_gate_checks"]))
         why.append("CI fails: " + ", ".join(T.code(n) for n in failed[:3]) if failed else "CI fails")
     approved = bool(r["committer_approvals"]) and not r["changes_requested"]
     # Once a committer approved, a leftover thread is not what holds the PR up.
@@ -376,6 +375,8 @@ def lane(item: dict, sig: dict, t: dict, open_requests: bool = False, hold: bool
         if ci != "green" and item.get("merge_state") != "CLEAN":
             left.append({"partial": "CI has not run in full on the head", "pending": "CI is running",
                          "cancelled": "a CI run was cancelled: rerun it",
+                         "not-run": "CI was stopped before the tests: once the PR has the required reviews or the "
+                                    "ready-to-test label, rerun it",
                          "flaky": "only the flaky-test suite fails: rerun it"}.get(ci, "no CI result on the head"))
         if not left:
             return "ready-to-merge", [who, "CI green"]

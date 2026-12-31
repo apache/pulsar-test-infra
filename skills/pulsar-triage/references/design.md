@@ -136,16 +136,19 @@ ordered by it; it is not a label, because it changes with every push and review.
 | Lane | When |
 |---|---|
 | `pip` | the PR is a PIP document: decided on dev@, not ranked |
-| `needs-author` | a merge conflict, a request for changes the author has not responded to, CI failing (other than only the flaky suite), unanswered threads on the current code, a reviewer's question that closes the conversation, a committer's unanswered question about automated contributions, or open triage requests |
+| `needs-author` | a merge conflict, a request for changes the author has not responded to, CI failing (other than only the flaky suite or the `Preconditions` stop), unanswered threads on the current code, a reviewer's question that closes the conversation, a committer's unanswered question about automated contributions, or open triage requests |
 | `needs-review` | a committer has looked before, or the author responded to requested changes |
 | `ready-to-merge` | approved by a committer on the current head, no open request for changes, no unresolved conversation, CI green in full on the head (or GitHub reports the merge state as clean) |
-| `approved` | approved, but one step short: the head changed after the approval, conversations are unresolved, or CI has not passed in full (running, cancelled, flaky-only, too few checks) |
+| `approved` | approved, but one step short: the head changed after the approval, conversations are unresolved, or CI has not passed in full (stopped at `Preconditions`, running, cancelled, flaky-only, too few checks) |
 | `needs-first-review` | no committer has looked yet |
 | `needs-maintainer` | the tool proposes something that a maintainer has to decide; listed first |
 
 The summary lists ready-to-merge first, then approved, then first reviews and re-reviews as one queue by rank.
 A check that ran more than once counts by its latest run. "Green in full" needs at least `ci_full_min_checks` checks: a `SUCCESS` roll-up of three checks means CI waits
 for approval, not that the change is tested.
+A failed `Preconditions` job (`ci_gate_checks`) means that CI has not run, not that it fails: the job stops a pull
+request that has neither the `ready-to-test` label nor the required reviews, or that is stacked on another one.
+That is so also when the label or the approvals came later, because the workflow does not restart by itself.
 
 ### Rank
 
