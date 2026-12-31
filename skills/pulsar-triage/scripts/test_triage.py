@@ -27,6 +27,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 import sys
 import unittest
 import unittest.mock
@@ -39,6 +40,9 @@ import ci_run  # noqa: E402
 from triage_lib import actions, collect, decide, templates  # noqa: E402
 from triage_lib import signals as S  # noqa: E402
 from triage_lib.config import load_config  # noqa: E402
+
+# The workflow runs these tests in the job that does the triage: the made-up runs here must not write to its summary.
+os.environ.pop("GITHUB_STEP_SUMMARY", None)
 
 CFG = load_config()
 L = CFG["labels"]
