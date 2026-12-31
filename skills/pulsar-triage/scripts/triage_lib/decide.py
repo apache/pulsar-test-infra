@@ -153,6 +153,11 @@ def check_verdict(item: dict, v: dict) -> tuple[dict, list[str]]:
 # ---------------------------------------------------------------- signals
 
 
+def _no_jobs(c: dict, paths: list[str]) -> bool:
+    """The linked Personal CI finished without running a build or test job. Expected when only documentation changes."""
+    return c.get("jobs") == 0 and S.change_kind(paths) not in ("pip", "docs")
+
+
 def compute_signals(item: dict, cfg: dict) -> dict:
     """Every hard signal for an item. This is what the rules, the judge's dossier and the summary read."""
     t = cfg["thresholds"]
@@ -185,12 +190,14 @@ def compute_signals(item: dict, cfg: dict) -> dict:
             # Only pull requests opened since the template has the checkbox are expected to have it.
             oversight_box_expected=_at_or_after(item.get("created_at"),
                                                 cfg.get("oversight_checkbox_since") or item.get("oversight_since")),
-            fork_ci_ok=any(c["exists"] and c.get("conclusion") == "success" and c.get("for_this_head") for c in item["fork_ci"]),
+            fork_ci_ok=any(c["exists"] and c.get("conclusion") == "success" and c.get("for_this_head")
+                           and not _no_jobs(c, paths) for c in item["fork_ci"]),
             fork_ci_stale=bool(item["fork_ci"]) and all(c["exists"] and c.get("for_this_head") is False for c in item["fork_ci"]),
             fork_ci_missing=[c for c in item["fork_ci"] if not c["exists"] and c.get("error") == "not found"],
-            # A fork PR is linked as Personal CI, but no workflow ran there for its head: the link proves nothing.
+            # A fork PR is linked as Personal CI, but Pulsar CI did not run there for its head, or it ran none of its
+            # jobs: the link proves nothing.
             # Not while a push is fresh: the run may not have started yet.
-            fork_ci_not_run=[c for c in item["fork_ci"] if c["exists"] and c["kind"] == "pull" and c.get("runs") == 0
+            fork_ci_not_run=[c for c in item["fork_ci"] if c["exists"] and c["kind"] == "pull" and (c.get("runs") == 0 or _no_jobs(c, paths))
                              and S.days_since(item.get("last_commit_at") or item["created_at"]) * 24 >= t["fork_ci_grace_hours"]],
             not_validated=S.not_validated_locally([item["body"]] + [c["body"] for c in _said_on_pr(item)
                                                                     if c["author"] == item["author"]["login"]]),
@@ -686,7 +693,8 @@ def decide(item: dict, cfg: dict, verdict: dict | None = None, sig: dict | None 
             notes.append("the linked fork PR has no CI run for the current head; a committer already said so")
         elif not_run:
             c = sig["fork_ci_not_run"][0]
-            requests.append({"code": "fork-ci-not-run", "url": c["url"], "for_this_head": bool(c.get("for_this_head"))})
+            requests.append({"code": "fork-ci-not-run", "url": c["url"], "for_this_head": bool(c.get("for_this_head")),
+                             "no_jobs": bool(c.get("runs"))})
             penalties.append((-1, "the linked Personal CI did not run"))
         elif review["personal_ci_asked"]:
             notes.append("a committer already pointed the author to Personal CI"

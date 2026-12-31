@@ -113,11 +113,22 @@ def render_request(r: dict) -> str:
                 f"{' (' + r['detail'] + ')' if r.get('detail') else ''}. Please link the pull request in your fork "
                 f"where [Personal CI]({LINKS['personal_ci']}) ran for the current head of this PR.")
     if code == "fork-ci-not-run":
-        return (f"**Personal CI did not run.** The description links {r['url']} for Personal CI, but no workflow has run "
-                f"there for {'the current head of this PR' if r.get('for_this_head') else 'the current head of this PR (the fork PR is at an earlier commit)'}. "
-                f"Please check the [Personal CI]({LINKS['personal_ci']}) setup: GitHub Actions must be enabled in the fork, "
-                "and the fork's `master` must be in sync with `apache/pulsar` so that the fork PR contains only your "
-                "change. Then push the current head to the fork PR and wait for the run to finish before asking for a review.")
+        what = "none of the build and test jobs of the `Pulsar CI` workflow have run" if r.get("no_jobs") \
+            else "the `Pulsar CI` workflow has not run"
+        # The link was matched as https://github.com/<author>/<repo>/pull/<number> before it got here.
+        fork = r["url"].split("/pull/")[0]
+        # Where some of it ran, it is enabled already.
+        enable = "" if r.get("no_jobs") else (
+            "At least the `Pulsar CI` workflow must be enabled in your fork:\n"
+            f"- In the fork's [Actions settings]({fork}/settings/actions), choose \"Allow all actions and reusable workflows\".\n"
+            f"- On the fork's [Pulsar CI workflow page]({fork}/actions/workflows/pulsar-ci.yaml), click \"Enable workflow\" "
+            "if the button is there. If GitHub says that workflows are disabled in the fork, enable them there first.\n\n")
+        return (f"**Personal CI did not run.** The description links {r['url']} for Personal CI, but {what} "
+                f"there for {'the current head of this PR' if r.get('for_this_head') else 'the current head of this PR (the fork PR is at an earlier commit)'}.\n\n"
+                f"{enable}"
+                "The fork's `master` must also be in sync with `apache/pulsar`, so that the fork PR contains only your change. "
+                "Then push the current head to the fork PR, or close and reopen the fork PR if it is already there, and wait "
+                f"for the run to finish before asking for a review. The [Personal CI guide]({LINKS['personal_ci']}) has the details.")
     if code == "local-validation":
         return ("**Local build and tests.** This PR says that the change was not built, or that its tests were not run, "
                 "locally. Being able to build and run the tests locally is a prerequisite for contributing a change "

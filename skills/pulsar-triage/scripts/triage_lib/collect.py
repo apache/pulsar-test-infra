@@ -473,10 +473,38 @@ def _is_fork_of(candidate: str, repo: str) -> bool | None:
     return _cache[key]
 
 
+# The full Pulsar CI. Other workflows that run in a fork (Copilot's code review, the title check) test nothing.
+PERSONAL_CI_WORKFLOW = ".github/workflows/pulsar-ci.yaml"
+# Jobs of that workflow that run also when everything else is skipped.
+_NOT_TEST_JOBS = ("Preconditions", "Pulsar CI checks completed")
+
+
+def _is_personal_ci(run: dict) -> bool:
+    return (run.get("path") or "").split("@")[0] == PERSONAL_CI_WORKFLOW
+
+
+def _jobs_ran(repo: str, runs: list[dict]) -> int | None:
+    """How many build and test jobs ran in the first of the finished runs that has any. None when that is not known:
+    a run is still in progress, or the jobs could not be read."""
+    if any(x.get("status") != "completed" for x in runs):
+        return None
+    for x in runs:
+        try:
+            jobs = gh.rest("GET", f"repos/{repo}/actions/runs/{x['id']}/jobs?per_page=100").get("jobs", [])
+        except gh.GitHubError:
+            return None
+        ran = sum(1 for j in jobs if j.get("conclusion") not in ("skipped", "cancelled", None) and j.get("name") not in _NOT_TEST_JOBS)
+        if ran:
+            return ran
+    return 0
+
+
 def verify_fork_ci(claims: list[dict], head_sha: str, repo: str | None = None) -> list[dict]:
     """Does the fork PR or workflow run the author points at exist, is it for this head, and did it pass?
 
     Only links into a fork of `repo` are Personal CI: a PR or a run in another project of the author says nothing.
+    Only runs of the Pulsar CI workflow count: `runs` is their number and `other_runs` that of the other workflows.
+    `jobs` is how many of its build and test jobs ran (None: not known).
     `conclusion` is "success" only when at least one run succeeded and none failed; all-skipped is "none".
     """
     out = []
@@ -487,15 +515,19 @@ def verify_fork_ci(claims: list[dict], head_sha: str, repo: str | None = None) -
         try:
             if c["kind"] == "run":
                 run = gh.rest("GET", f"repos/{c['repo']}/actions/runs/{c['id']}")
+                ours = _is_personal_ci(run)
                 r.update(exists=True, for_this_head=run.get("head_sha") == head_sha,
-                         conclusion=run.get("conclusion") or run.get("status"))
+                         conclusion=(run.get("conclusion") or run.get("status")) if ours else "none",
+                         jobs=_jobs_ran(c["repo"], [run]) if ours else 0)
             else:
                 pr = gh.rest("GET", f"repos/{c['repo']}/pulls/{c['id']}")
                 sha = pr["head"]["sha"]
-                runs = gh.rest("GET", f"repos/{c['repo']}/actions/runs?head_sha={sha}&per_page=50").get("workflow_runs", [])
+                found = gh.rest("GET", f"repos/{c['repo']}/actions/runs?head_sha={sha}&per_page=100").get("workflow_runs", [])
+                runs = [x for x in found if _is_personal_ci(x)]
                 concl = [x.get("conclusion") or x.get("status") for x in runs]
                 done = [x for x in concl if x != "skipped"]
                 r.update(exists=True, for_this_head=sha == head_sha, runs=len(runs),
+                         other_runs=len(found) - len(runs), jobs=_jobs_ran(c["repo"], runs),
                          conclusion=("none" if not done else "failure" if any(x in ("failure", "timed_out", "cancelled") for x in done)
                                      else "success" if all(x == "success" for x in done) else "in_progress"))
         except gh.GitHubError as e:

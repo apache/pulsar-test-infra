@@ -29,6 +29,7 @@ import io
 import json
 import sys
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1379,7 +1380,10 @@ jobs:
         old = dict(author=author(merged_prs=9), ci=few, fork_ci=[link], last_commit_at=ago(1))
         p = self.plan(pr(**old))
         self.assertEqual([r["code"] for r in p["requests"]], ["fork-ci-not-run"])
-        self.assertIn("no workflow has run", p["comment"])
+        self.assertIn("the `Pulsar CI` workflow has not run there", p["comment"])
+        # With links to where it is enabled in the author's own fork.
+        self.assertIn("(https://github.com/alice/pulsar/settings/actions)", p["comment"])
+        self.assertIn("(https://github.com/alice/pulsar/actions/workflows/pulsar-ci.yaml)", p["comment"])
         # Still said when a committer only pointed to Personal CI; not when a committer said that it did not run.
         pointed = [comment("dave", "Please use Personal CI in your fork.", is_committer=True)]
         self.assertEqual([r["code"] for r in self.plan(pr(**old, comments=pointed))["requests"]], ["fork-ci-not-run"])
@@ -1388,6 +1392,43 @@ jobs:
         # A fresh push gets time for the run to start; a run that exists is judged by its result.
         self.assertEqual(self.plan(pr(**{**old, "last_commit_at": ago(0.02)}))["requests"], [])
         self.assertEqual(self.plan(pr(**{**old, "fork_ci": [{**link, "runs": 4, "conclusion": "success"}]}))["requests"], [])
+
+        # A run that finished without running any job is no evidence either, except for a documentation change.
+        empty = {**old, "fork_ci": [{**link, "runs": 1, "jobs": 0, "conclusion": "success"}]}
+        p = self.plan(pr(**empty))
+        self.assertEqual([r["code"] for r in p["requests"]], ["fork-ci-not-run"])
+        self.assertIn("none of the build and test jobs", p["comment"])
+        self.assertNotIn("must be enabled", p["comment"])
+        docs = [{"path": "README.md", "status": "modified", "additions": 3, "deletions": 0, "patch": ""}]
+        self.assertEqual(self.plan(pr(**empty, files=docs))["requests"], [])
+
+    def test_fork_ci_counts_only_pulsar_ci(self):
+        full, title = ".github/workflows/pulsar-ci.yaml", ".github/workflows/ci-semantic-pull-request.yml"
+        copilot = {"id": 1, "path": "dynamic/agents/copilot-pull-request-reviewer", "status": "queued", "conclusion": None}
+
+        def verify(runs, jobs=(), kind="pull"):
+            def rest(_method, path, *_a, **_kw):
+                if path.endswith("/jobs?per_page=100"):
+                    return {"jobs": [{"name": n, "conclusion": c} for n, c in jobs]}
+                if "/pulls/" in path:
+                    return {"head": {"sha": "abc"}}
+                return {"workflow_runs": runs} if "head_sha=" in path else {**runs[0], "head_sha": "abc"}
+            claim = {"kind": kind, "repo": "alice/pulsar", "id": 3, "url": "u"}
+            with unittest.mock.patch.object(collect.gh, "rest", rest):
+                r = collect.verify_fork_ci([claim], "abc")[0]
+            return r.get("runs"), r["jobs"], r["conclusion"]
+        # Copilot's review is a workflow run as well, and not CI (#30252).
+        self.assertEqual(verify([copilot]), (0, 0, "none"))
+        self.assertEqual(verify([copilot], kind="run"), (None, 0, "none"))
+        done = {"id": 2, "path": full, "status": "completed", "conclusion": "success"}
+        ran = [("Preconditions", "success"), ("CI - Unit - Proxy", "success"), ("Pulsar CI checks completed", "success")]
+        self.assertEqual(verify([copilot, done], ran), (1, 1, "success"))
+        self.assertEqual(verify([done], ran, kind="run"), (None, 1, "success"))
+        # Another workflow's failure is not a failure of the CI.
+        self.assertEqual(verify([{**done, "path": title, "conclusion": "failure"}, done], ran), (1, 1, "success"))
+        # Everything but the frame was skipped. A run in progress is not judged yet.
+        self.assertEqual(verify([done], [ran[0], ("CI - Unit - Proxy", "skipped"), ran[2]]), (1, 0, "success"))
+        self.assertEqual(verify([{**done, "status": "in_progress", "conclusion": None}]), (1, None, "in_progress"))
 
     def test_unanswered_threads(self):
         def thread(body, who="carol", days=5, **kw):
